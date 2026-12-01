@@ -148,26 +148,168 @@ _Answer (Liam; notebook `part2/liam_embed_and_pool.ipynb`). Frozen fastText Comm
 Part of the gain over bag-of-words and raw LUSR comes from centring, which those baselines lack. Like for like, raw fastText (28.5%) beats BPE bag-of-words (+6.8 pp, P ≈ 1.00), probably beats character n-grams (+2.5 pp, P = 0.88), and trails raw LUSR by 7.3 pp (P ≈ 1.00).
 
 ## 4. Experiment with a recurrent encoder (GRU or LSTM). — **@KAZIK**
-* What design choices have meaningful impact in classification performance, if any?
-* Did you investigate the impact of data size, embedding parameters (trained or not, fixed or trainable, etc)?
-* Did you struggle with over-fitting?
-* How far can this approach go? Are you able to improve meaningfully on embed-and-pool?
+> * What design choices have meaningful impact in classification performance, if any?
 
-_Answer:_
+Grid (frozen embeddings). 12 configurations per embedding (fastText and GloVe, both Common Crawl): hidden size 64 / 128 / 256 × LSTM layers 1 / 2 × dropout 0.2 / 0.5. Fixed: mean pooling over the LSTM outputs, Adam (lr 1e-3, ×0.9 per epoch), early stopping on an inner validation split (20% of training prompts), no weight decay. 5 folds × 1 repeat.
+
+| Choice                          | ft-crawl            | GloVe               | Effect                                                 |
+|---------------------------------|---------------------|---------------------|--------------------------------------------------------|
+| Layers 1 vs 2                   | 20.7 vs 18.4%       | 20.8 vs 18.9%       | 1 layer better in all 12 matched pairs (≈ 2 pp)        |
+| Hidden 64 / 128 / 256 (1 layer) | 19.6 / 20.3 / 22.3% | 19.6 / 21.5 / 21.2% | 64 slightly worse; 128 vs 256 unclear                  |
+| Dropout 0.2 vs 0.5              | 19.6 vs 19.5%       | 20.0 vs 19.7%       | none                                                   |
+| fastText vs GloVe (same config) |                     |                     | none: 10 of 12 configs within 1 pp, in both directions |
+
+- The whole grid is weak: 17–23%, below mean-pooled fastText + logistic regression (28.5%). The grid's choices matter much less than what goes into the representation: prompt-centring adds about 10 pp (below).
+- The "best" configuration is not meaningful. The top two are tied in both grids (ft 22.5 vs 22.1%, P(ROPE) = 0.81). The same grid run on CPU picked different winners for both embeddings, and one config retrained with another seed moves by about 1–1.4 pp. So the robust conclusion is 1 layer, ≥ 128 units, and any dropout, for both embeddings.
+
+Why:
+- Low ceiling and early overfitting (validation loss stops improving after 4–10 epochs in every configuration):
+  - a text's vector is mostly topic: the prompt explains about 65% of its variance, the author 3–5%;
+  - folds are grouped by prompt, so what the LSTM learns about training prompts doesn't transfer;
+  - it picks up the transferable style signal in the first epochs, then memorises training prompts.
+- 1 vs 2 layers: a second layer roughly doubles the parameters (h256: about 576k → 1.1M) for about 1,370 training texts. It overfits sooner (best epoch about 5–6) and adds nothing.
+- Dropout: it only acts on the pooled vector before the linear layer (and between stacked layers). It doesn't regularise the embeddings or the recurrent weights, where the LSTM can memorise, and there is no weight decay.
+- fastText ≈ GloVe: both are 300-dim Common Crawl vectors with 99.9% coverage. Their 1.6–1.9 pp gap in the probe is below the LSTM's run-to-run noise.
+- Overfitting doesn't lower the reported scores: early stopping keeps the weights from the best validation epoch (on average epoch 6–13). What the curves show is the ceiling.
+
+> * Did you investigate the impact of data size, embedding parameters (trained or not, fixed or trainable, etc)?
+
+For each embedding, the grid winner was retrained with trainable embeddings (initialised from the pretrained vectors, updated with the LSTM), on the same folds and seeds:
+
+|                    | ft-crawl                                           | GloVe                                           |
+|--------------------|----------------------------------------------------|-------------------------------------------------|
+| Frozen → trainable | 22.5 → 23.6% (+1.2 pp) | 22.6 → 20.6% (−2.0 pp) |
+
+- No measurable effect. The two embeddings point in opposite directions and neither difference is decided. Both are within seed noise: the trainable ft model retrained with 3 other seeds gives 20.5–21.9%, and the frozen GloVe model 20.3–21.6%.
+- The extra capacity goes into memorising. Unfreezing adds about 5.9M parameters for about 1,370 training texts per fold. The training loss falls faster (1.50 vs 1.76 at epoch 9 for ft), but the validation loss at the kept epoch is the same (2.23 vs 2.22). Only words seen in training are updated, and with prompt-grouped folds those updates mostly fit training-prompt topics.
+
+Data size: not investigated. Every model sees about 76 texts per author and overfits within 4–10 epochs, which suggests we are data-limited. A learning curve over 25–100% of the training prompts would test it.
+
+> * Did you struggle with over-fitting?
+
+Over-fitting: yes, in every configuration, and earlier the bigger the model. The inner-validation loss stops improving after 4–10 epochs while the training loss keeps falling.
+- Over the 24 grid runs, the best epoch drops from 10.0 (64 units) to 6.4 (256 units) and from 9.2 (1 layer) to 7.0 (2 layers).
+- Trainable embeddings (+5.9M parameters) lower the training loss further (1.22 vs 1.56 at the last epoch) but not the validation minimum (2.23 vs 2.22).
+- Dropout 0.5 only delays the best epoch by about 1.5 epochs.
+- Prompt-centring gives a clearly lower validation minimum (ft 1.85 vs 2.22), hence +9 pp. It also makes the training prompts much easier to fit: the training loss reaches 0.46 by the last epoch, and the best epoch comes at 4–6.
+
+Cause: about 76 training texts per author, a topic-dominated signal and prompt-grouped folds. After the first epochs, the training loss can only fall by memorising training prompts. Early stopping on the inner split keeps the best-validation weights, so the reported scores are not hurt, but extra capacity cannot be used.
+
+> * How far can this approach go? Are you able to improve meaningfully on embed-and-pool?
+
+How far can it go? About 31–32%, and it does not improve on embed-and-pool.
+- Prompt-centring is the only design choice with a large effect. Inside the LSTM (one prompt per batch, batch mean subtracted from the pooled vector), it adds about +10 pp: ft 21.7 → 31.7%, GloVe 21.3 → 30.7% (means over 4 seeds), and it wins in all 8 seed runs.
+- On 15 folds the best LSTMs reach 31.5% (ft) and 30.7% (GloVe), practically equal.
+  - They are clearly below embed-and-pool: −11.5 / −12.2 pp against the best system (mean + function words, centred, logreg, 42.9% on the same folds), and −9.0 / −8.2 pp against the centred mean of the same embedding. Both P = 1.00.
+  - They are only 2–3 pp above an uncentred mean.
+  - Against part 1, they beat BPE bag-of-words (+9 pp) and character n-grams (+4–5 pp) but trail centred LUSR (−13 pp) and Qwen3 (−17 pp).
+- Why: shuffling the test tokens costs only 1.8 pp (ft, undecided) to 3.3 pp (GloVe). The LSTM barely uses word order, so it works as a learned bag of embeddings. As a bag of embeddings it is worse than a plain average with logistic regression: about 100× more parameters, non-convex training that overfits within a few epochs, 20% less training data (held out for early stopping), and no function-word channel.
+
 
 ## 5. We make decisions under uncertainty all the time, are you gathering enough information to substantiate your choices? — **@LIAM & @KAZIK**
 Various things can lead to small differences in results, and these differences are not always consistent. Here are some things to think about:
-* How did you structure you hyperparameter search?
-* Are you keeping an eye on experimental variance?
+> * How did you structure you hyperparameter search?
 
-_Answer:_
+Hyperparameter search (LSTM).
+- Protocol: every run uses the shared 5 prompt-grouped folds (1 repeat), balanced accuracy, and early stopping on an inner split (20% of the training prompts; at most 30 epochs, patience 5). Comparisons use the Bayesian correlated t-test.
+- Stages:
+  a. A full-factorial grid per embedding over capacity and regularisation: hidden size 64/128/256 × layers 1/2 × dropout 0.2/0.5. Frozen embeddings; optimiser, batch size and pooling fixed.
+  b. Frozen vs trainable embeddings on the grid winner.
+  c. Prompt-centring on the better of the two.
+  d. Robustness checks on the final systems: 3 more seeds, 3 CV repeats, one test-split evaluation.
+
+  The stages are one-factor-at-a-time, to keep the cost at 28 CV runs instead of 96.
+- What it can and cannot show: with 5 folds, only gaps of about 3 pp or more are decided. So the grid supports patterns (1 layer > 2, dropout irrelevant) but not a single best config: the top two are tied, and re-running the grid changed both winners. The winner's score is optimistic (chosen on the same folds), although the test split shows no visible bias (ft 22.5% CV vs 24.6% test; GloVe 22.6% vs 21.7%; test SE about 1.9 pp).
+- Weaknesses:
+  - decisions inherit noise: ft's trainable embeddings won by +1.2 pp, but are 0.8 pp below frozen when averaged over 4 seeds;
+  - the largest factor, centring (+10 pp), was tested last and not crossed with the grid, although it changes how quickly models overfit;
+  - learning rate, weight decay, batch size and pooling were never searched.
+
+  In hindsight: decide on centring first, run the grid on centred models, and pick the simplest config within the ROPE of the best.
+
+> * Are you keeping an eye on experimental variance?
+
+Experimental variance: yes, measured from five sources.
+- Built-in protection: every comparison is paired on the shared prompt-grouped folds and tested with the Bayesian correlated t-test (ROPE 1 pp), so differences are reported as probabilities rather than raw means.
+- Measured spread:
+  - folds: std 1.7–2.7 pp;
+  - seeds on the same folds: std of the 5-fold mean 0.6–1.4 pp;
+  - CV repeats: range 1.2–2.1 pp;
+  - re-running the whole grid (CPU vs MPS): 1.1 pp per config on average (up to 2.6), with both winners changing;
+  - the test split: SE about 1.9 pp.
+
+  So any single-run difference below about 2–3 pp is noise. That covers the grid's choices except the number of layers, frozen vs trainable, and fastText vs GloVe.
+- Robust results: centring is +8.6 to +11.8 pp in all 8 seed pairs, and the LSTM trails embed-and-pool by 11.5 pp on 15 folds.
+- Selection optimism is visible: the seed and repeat that made a choice are the best or second-best of their reruns, which regress by 0.5–1.5 pp. That is how ft's trainable embeddings "won" (+1.2 pp in one run, −0.8 pp averaged over seeds).
+- Limits:
+  - the grid ran with one seed and one repeat;
+  - the Bayesian test covers fold variance but not seed variance, so single-run P values are overconfident;
+  - MPS is not fully deterministic for trainable embeddings.
+
 
 ## 6. Experiment with error analysis and try to discover what characteristics of input texts are predictive of performance differences across major design choices. — **@LIAM & @KAZIK**
-* What analysis features did you come up with?
-* Which ones did you manage to test and how did that go?
-* What would you prioritise in the future in order to improve your systems?
+> * What analysis features did you come up with?
 
-_Answer:_
+Five systems were compared on the same 2,159 texts, using each one's out-of-fold predictions (every text predicted once, by a model that never saw its prompt):
+
+| System | Accuracy (out-of-fold, repeat 0) |
+|---|---|
+| pool raw: mean fastText, logreg | 29.6% |
+| pool centred: mean + function words, centred, logreg (best embed-and-pool) | 43.1% |
+| LSTM vanilla: ft-crawl h256, trainable embeddings | 23.6% |
+| LSTM centred: the same, prompt-centred | 32.2% |
+| LSTM GloVe: GloVe h128, frozen, prompt-centred | 31.5% |
+
+The features, all per text, came from part 1's EDA plus the step-2 findings:
+- length and words: word count, letters per word, type-token ratio (vocabulary richness), share of function words, readability (Flesch);
+- punctuation, per 100 words: comma, semicolon, colon, em dash;
+- habits, per 100 words: contractions, negations (Gemini negates half as often; Claude and GLM contract most);
+- quotes: the share of curly quotes;
+- coverage: the share of tokens without a fastText vector.
+
+Plus three LSTM-specific probes: per-author recall with a confusion matrix, a word-order ablation, and minimal pairs.
+
+> * Which ones did you manage to test and how did that go?
+
+All of them.
+
+1. Bayesian regression of correctness on the features (the course's BDA model, `part2/analysis.py`), one weight per feature and system, with the true author as a control. So a weight means "within one author, does more of this feature make a text easier (+) or harder (−)?". Figure: `part2/graphs/lstm/bda_weights.png`.
+   - Only length matters, for every system: longer texts are easier (word-count weight +0.23 to +0.41, all intervals above 0).
+   - Nothing else separates the design choices. Most weights have intervals spanning 0. For the three key pairs (LSTM vanilla vs pool raw, LSTM centred vs pool centred, LSTM centred vs vanilla), only 1 of 39 feature × pair comparisons passes 0.95: semicolons help the centred LSTM more than the vanilla one (P = 0.97). With 39 comparisons, chance alone would give about that many. So punctuation rates and habits do not explain why one system beats another.
+2. Accuracy by length (`accuracy_by_length.png`): every system gains about 10–16 pp from the shortest quartile of texts (36–64 words) to the longest (159–274). The gap between centred embed-and-pool and the centred LSTM stays at about 9–12 pp in every quartile, so the LSTM's deficit is not specific to short or long texts.
+3. Per author (`per_author_diff.png`; recall SE about 4 pp per author, so read about 10 pp as a hint and about 30 pp as real):
+   - Centring helps the LSTM on most authors: gemini-3.8-flash +24 pp, gemini-3.6-flash +20, gpt-5.6-sol +18, gpt-5.5 +16. It hurts on gpt-5.6-terra (−15) and gemini-3.7-flash (−9).
+   - The LSTM loses to embed-and-pool (both centred) mostly on near-sibling models: gpt-5.6-terra −32.5 pp, claude-opus-4-8 −30, gpt-5.6-luna −28, gemini-3.1-pro −21. It is level on glm-5.3, glm-5.3-flash (+7.5), kimi-k3 and claude-opus-5.
+   - The confusion matrix of the centred ft LSTM shows why: errors stay inside families. The three gpt-5.6 variants are confused with each other almost uniformly (10–19% per cell), and so are the Gemini Flash versions. The few cross-family confusions are glm-5.3 → claude-opus-5 (35%), kimi-k3 → gpt-5.5 (23%) and qwen → GPT. The LSTM recognises the family but cannot separate the siblings, which takes fine differences in word frequencies that an average with logistic regression captures better.
+4. Word-order ablation: the centred LSTMs scored on the same test folds with each text's tokens shuffled. This costs only 1.8 pp for ft (32.6 → 30.7%, undecided, P(original better) = 0.67) and 3.3 pp for GloVe (31.5 → 28.2%, P = 0.93). The LSTM barely uses word order on real texts. Shuffled text is also unlike anything the model saw in training, so 2–3 pp is an upper bound.
+5. Minimal pairs (one centred ft LSTM trained on the whole train split; Jensen–Shannon divergence between the two predicted author distributions):
+
+| Pair | JS |
+|---|---|
+| "Hence, it works." / "It works, hence." | 0.55 |
+| unrelated sentences (scale) | 0.53 |
+| "The old man saw the dog." / "The dog saw the old man." | 0.12 |
+| "The result is good." / "The result is not good." | 0.10 |
+| "I do not know." / "I don't know." | 0.09 |
+
+- The LSTM is order-sensitive in principle. The "hence" pair has the same tokens, which an average cannot tell apart, yet it differs as much as two unrelated sentences. That does not carry over to real texts (point 4).
+- Negation and contraction barely change the prediction, consistent with the static-embedding limitation from step 2.
+- Caveats: single sentences are far shorter than our passages. A centred model scores each pair as a batch of 2, so its two predictions mirror each other and the values are inflated. Compare the pairs with each other, not in absolute terms.
+
+> * What would you prioritise in the future in order to improve your systems?
+
+1. Invest in the representation, not the recurrent architecture. Every large gain came from what goes into the model (prompt-centring +10 pp, the function-word channel +2.4 pp), none from the LSTM's design. Contextual representations are the ceiling to aim for (Qwen3 layer 14, centred: 48.8%).
+2. Target the sibling confusions. Errors are mostly within families (gpt-5.6-*, Gemini Flash, Opus 4-6/4-8), so the next features should separate versions within a family, not general style rates:
+   - distinctive-word scores computed per family (the part 1 method);
+   - a hierarchical classifier: family first, then version.
+3. If we keep a recurrent model, use it next to the average, not instead of it: concatenate the LSTM state with the mean + function-word vector, run the grid on centred models, and add weight decay or dropout on the embeddings. The word-order ablation says the LSTM adds little on its own.
+4. Better error analysis:
+   - more MCMC draws (only 2 × 500 here);
+   - features aimed at within-family differences;
+   - errors per prompt, since some prompts may be hard for every system.
+
+   The current features show that length matters for every system, but they do not separate the systems, so they were the wrong axis.
+
 
 ---
 
