@@ -1,18 +1,27 @@
 # Import relevant packages
-import torch
-import pickle
 import argparse
-import os
 import json
+import os
+import pickle
 import random
-from transformers import AutoTokenizer, AutoModelForCausalLM, set_seed
+
+import torch
 from peft import PeftModel
+from task import INSTRUCTION, LABELS, parse_label
 from tqdm import tqdm
+from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
+
 
 class Generation:
-    def __init__(self, model_name: str, device: str, 
-                max_new_tokens: int = 300, use_bf16: bool = True, adapter_path: str = None):
-        
+    def __init__(
+        self,
+        model_name: str,
+        device: str,
+        max_new_tokens: int = 300,
+        use_bf16: bool = True,
+        adapter_path: str = None,
+    ):
+
         self.device = device
         self.max_new_tokens = max_new_tokens
         self.adapter_path = adapter_path
@@ -25,7 +34,7 @@ class Generation:
         kwargs = {}
         if use_bf16 and torch.cuda.is_available():
             kwargs["torch_dtype"] = torch.bfloat16
-        
+
         if model_name == "llama-3b-instruct":
             mid = "meta-llama/Llama-3.2-3B-Instruct"
         elif model_name == "qwen-0.5b-instruct":
@@ -40,7 +49,7 @@ class Generation:
             base_model = AutoModelForCausalLM.from_pretrained(mid, **kwargs)
             model = PeftModel.from_pretrained(base_model, adapter_path)
             tokenizer = AutoTokenizer.from_pretrained(adapter_path)
-        else:       
+        else:
             tokenizer = AutoTokenizer.from_pretrained(mid)
             model = AutoModelForCausalLM.from_pretrained(mid, **kwargs)
 
@@ -48,7 +57,7 @@ class Generation:
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
         tokenizer.padding_side = "left"
-        
+
         model.to(self.device)
         return tokenizer, model
 
@@ -57,9 +66,7 @@ class Generation:
             {"role": "system", "content": instruction},
             {"role": "user", "content": f"Input: {question}\nAnswer:"},
         ]
-        t = self.tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=True
-        )
+        t = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=True)
         if isinstance(t, torch.Tensor):
             t = t.tolist()
         if isinstance(t, dict):
@@ -94,15 +101,11 @@ class Generation:
 
     def _decode_new_tokens(self, outputs: torch.Tensor, input_len: int):
         generated_tokens = outputs[:, input_len:]
-        generated_strings = self.tokenizer.batch_decode(
-            generated_tokens, skip_special_tokens=True
-        )
+        generated_strings = self.tokenizer.batch_decode(generated_tokens, skip_special_tokens=True)
         return generated_tokens, generated_strings
 
     def generate_greedy(self, question: str, instruction: str):
-        generated_tokens, generated_strings = self.generate_greedy_batch(
-            [question], instruction
-        )
+        generated_tokens, generated_strings = self.generate_greedy_batch([question], instruction)
         return generated_tokens, generated_strings[0]
 
     def generate_greedy_batch(self, questions: list, instruction: str):
@@ -118,8 +121,15 @@ class Generation:
             )
         return self._decode_new_tokens(outputs, input_ids.shape[-1])
 
-    def generate_samples(self, question: str, instruction: str, num_return_sequences: int = 1, seed: int = 42, 
-                         temperature: float = 1.0, top_p: float = 1.0):
+    def generate_samples(
+        self,
+        question: str,
+        instruction: str,
+        num_return_sequences: int = 1,
+        seed: int = 42,
+        temperature: float = 1.0,
+        top_p: float = 1.0,
+    ):
         generated_tokens, generated_strings = self.generate_samples_batch(
             [question],
             instruction,
@@ -154,9 +164,7 @@ class Generation:
                 **self._gen_kw(),
             )
 
-        generated_tokens, generated_strings = self._decode_new_tokens(
-            outputs, input_ids.shape[-1]
-        )
+        generated_tokens, generated_strings = self._decode_new_tokens(outputs, input_ids.shape[-1])
         # Flatten to one string per prompt when num_return_sequences == 1
         if num_return_sequences == 1:
             return generated_tokens, generated_strings
@@ -168,32 +176,30 @@ class Generation:
             grouped.append(generated_strings[start : start + num_return_sequences])
         return generated_tokens, grouped
 
-def parse_generated_string(generated_string: str) -> int:
-    if "A" in generated_string:
-        return 0
-    elif "B" in generated_string:
-        return 1
-    elif "C" in generated_string:
-        return 2
-    elif "D" in generated_string:
-        return 3
-    else:
-        return -1
-
 
 if __name__ == "__main__":
     # Parse arguments
     args = argparse.ArgumentParser()
     args.add_argument("--fold", type=int, default=None)
-    args.add_argument("--instruction_type", type=str, default="0-shot", choices=["0-shot", "few-shot"])
+    args.add_argument(
+        "--instruction_type", type=str, default="0-shot", choices=["0-shot", "few-shot"]
+    )
     args.add_argument("--device", type=str, default="cuda")
-    args.add_argument("--model_name", type=str, default="qwen-0.5b-instruct", choices=["qwen-0.5b-instruct", "llama-3b-instruct", "qwen-0.5b-instruct-ft-lora"])
-    args.add_argument("--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl")
+    args.add_argument(
+        "--model_name",
+        type=str,
+        default="qwen-0.5b-instruct",
+        choices=["qwen-0.5b-instruct", "llama-3b-instruct", "qwen-0.5b-instruct-ft-lora"],
+    )
+    args.add_argument(
+        "--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl"
+    )
     args.add_argument("--output_path", type=str, default="/home/eilia/nlp1/part3/predictions")
     args.add_argument("--seed", type=int, default=0)
     args.add_argument("--adapter_path", type=str, default=None)
     args.add_argument("--num_examples_per_class", type=int, default=1)
     args.add_argument("--batch_size", type=int, default=16)
+    args.add_argument("--max_new_tokens", type=int, default=32)  # longest label is 8 tokens
     args = args.parse_args()
 
     random.seed(args.seed)
@@ -201,31 +207,31 @@ if __name__ == "__main__":
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
         sets = pickle.load(f)
-    
+
     original_model_name = args.model_name.split("-ft")[0]
 
-    instruction = """You are a bot that predicts the category of a news article. 
-            The options are: (A) World, (B) Sports, (C) Business, (D) Science/Technology. 
-            Just respond with the letter of the category (A/B/C/D)."""
+    instruction = INSTRUCTION
     if args.instruction_type == "few-shot":
-        # We use 1 sampled instance from each class from the training set to create the few-shot examples
+        # We use num_examples_per_class sampled instances of each class from the training set as few-shot examples
         examples_folds = {}
         for fold, data in sets[0].items():
-            #We randomly choose examples from each class from the training set to create the few-shot examples
-            examples_text = "Here are some examples of inputs and outputs:\n"
+            examples_text = "\n\nHere are some examples of inputs and outputs:\n"
             examples = data["training"]
-            
-            #Sample 1 example from each class
+
+            # Sample num_examples_per_class examples from each class
             gold_labels = [x[1] for x in examples]
             unique_labels = list(set(gold_labels))
-            # Match instruction / user turn / fine-tuning: Answer: + letter A/B/C/D
-            map_label_to_letter = {0: "A", 1: "B", 2: "C", 3: "D"}
+            demos = []
             for l in unique_labels:
-                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]   
+                index_for_class = [i for i, x in enumerate(gold_labels) if x == l]
                 chosen_index = random.sample(index_for_class, args.num_examples_per_class)
-                letter = map_label_to_letter[l]
-                examples_text += f"Input: {examples[chosen_index[0]][0]}\nAnswer: {letter}\n"
-            
+                demos += [(examples[i][0], LABELS[l]) for i in chosen_index]
+            random.shuffle(demos)  # seeded by --seed; otherwise classes always come in label order
+
+            # Match instruction / user turn: Answer: + model name
+            for text, name in demos:
+                examples_text += f"\nInput: {text}\nAnswer: {name}\n"
+
             examples_folds[fold] = instruction + examples_text
             print(examples_folds)
     elif args.instruction_type != "0-shot":
@@ -233,7 +239,9 @@ if __name__ == "__main__":
 
     os.makedirs(args.output_path, exist_ok=True)
 
-    def generate_predictions(gen, data, save_data_dict, fold: int, instruction: str, seed: int, batch_size: int):
+    def generate_predictions(
+        gen, data, save_data_dict, fold: int, instruction: str, seed: int, batch_size: int
+    ):
         save_data_dict[fold] = {}
         data = list(data)
         n = len(data)
@@ -253,16 +261,13 @@ if __name__ == "__main__":
                 save_data_dict[fold][idx] = {
                     "sentence": sentence,
                     "generated_string": generated_string,
-                    "predicted_label": parse_generated_string(generated_string),
+                    "predicted_label": parse_label(generated_string),
                     "label": label,
                 }
 
         # Pass 2: batched sampling retries for invalid predictions
         for try_count in range(3):
-            failed_idxs = [
-                i for i in range(n)
-                if save_data_dict[fold][i]["predicted_label"] == -1
-            ]
+            failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
 
@@ -282,12 +287,15 @@ if __name__ == "__main__":
 
                 for i, generated_string in zip(batch_idxs, generated_strings):
                     save_data_dict[fold][i]["generated_string"] = generated_string
-                    save_data_dict[fold][i]["predicted_label"] = parse_generated_string(
-                        generated_string
-                    )
-        
-        #Save the predictions for fold
-        with open(os.path.join(args.output_path, f"{args.model_name}_{args.instruction_type}_{fold}.json"), "w") as f:
+                    save_data_dict[fold][i]["predicted_label"] = parse_label(generated_string)
+
+        # Save the predictions for fold
+        with open(
+            os.path.join(
+                args.output_path, f"{args.model_name}_{args.instruction_type}_{fold}.json"
+            ),
+            "w",
+        ) as f:
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
 
@@ -311,19 +319,24 @@ if __name__ == "__main__":
             torch.cuda.empty_cache()
 
     if "paraphrases" in args.input_path:
-        #For the purposes of the paraphrasing analysis experiment
+        # For the purposes of the paraphrasing analysis experiment
         fold = args.input_path.split("/")[-2]
-        
+
         # Initialize generation (use fold from input path, same as predictions key)
         gen = Generation(
-            args.model_name, device=args.device, adapter_path=resolve_adapter_path(fold)
+            args.model_name,
+            device=args.device,
+            adapter_path=resolve_adapter_path(fold),
+            max_new_tokens=args.max_new_tokens,
         )
 
         if args.instruction_type == "few-shot":
             instruction = examples_folds[fold]
         else:
             instruction = instruction
-        generate_predictions(gen, sets, predictions, fold, instruction, seed=args.seed, batch_size=args.batch_size)
+        generate_predictions(
+            gen, sets, predictions, fold, instruction, seed=args.seed, batch_size=args.batch_size
+        )
     else:
         if args.fold is None:
             # pickle layout: [ {fold: {"training": ..., "validation": ...}, ...} ]
@@ -336,6 +349,7 @@ if __name__ == "__main__":
                         args.model_name,
                         device=args.device,
                         adapter_path=resolve_adapter_path(fold),
+                        max_new_tokens=args.max_new_tokens,
                     )
 
                 if args.instruction_type == "few-shot":
@@ -343,8 +357,13 @@ if __name__ == "__main__":
                 else:
                     fold_instruction = instruction
                 generate_predictions(
-                    gen, data["validation"], predictions, fold, fold_instruction,
-                    seed=args.seed, batch_size=args.batch_size,
+                    gen,
+                    data["validation"],
+                    predictions,
+                    fold,
+                    fold_instruction,
+                    seed=args.seed,
+                    batch_size=args.batch_size,
                 )
             free_generation(gen)
         else:
@@ -352,15 +371,21 @@ if __name__ == "__main__":
                 instruction = examples_folds[args.fold]
             else:
                 instruction = instruction
-            
+
             # Initialize generation
             gen = Generation(
                 args.model_name,
                 device=args.device,
                 adapter_path=resolve_adapter_path(args.fold),
+                max_new_tokens=args.max_new_tokens,
             )
 
             generate_predictions(
-                gen, sets[0][args.fold]["validation"], predictions, args.fold, instruction,
-                seed=args.seed, batch_size=args.batch_size,
+                gen,
+                sets[0][args.fold]["validation"],
+                predictions,
+                args.fold,
+                instruction,
+                seed=args.seed,
+                batch_size=args.batch_size,
             )
