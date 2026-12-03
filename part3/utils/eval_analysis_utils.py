@@ -1,19 +1,32 @@
-import os
 import json
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
 from datasets import load_dataset
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from shared import eval_harness as H  # noqa: E402
+from shared.data import load_data  # noqa: E402
 
 
 def evaluate_predictions(output_path, model_name, instruction_type, print_results=True):
-    """A function that processes the predictions given the path you have used to save 
-    the predictions and the model name and instruction type you have used,
-    and returns the classification scores for each assessed fold"""
+    """A function that processes the predictions given the path you have used to save the
+    predictions and the model name and instruction type you have used, and returns the
+    classification scores for each assessed fold."""
     predictions = os.listdir(output_path)
     predictions = [p for p in predictions if (model_name + "_") in p and instruction_type in p]
 
-    #Load predictions
-    predictions_list = [(p.split("_")[-1].replace(".json", ""),json.load(open(f"{output_path}/{p}", "r"))) for p in predictions]
-    
+    # Load predictions
+    predictions_list = [
+        (p.split("_")[-1].replace(".json", ""), json.load(open(f"{output_path}/{p}")))
+        for p in predictions
+    ]
+
     dict_performance = {}
     p = []
     for i in range(len(predictions_list)):
@@ -30,9 +43,9 @@ def evaluate_predictions(output_path, model_name, instruction_type, print_result
             "accuracy": accuracy_score(gold, preds),
             "precision": precision_score(gold, preds, average="macro"),
             "recall": recall_score(gold, preds, average="macro"),
-            "f1": f1_score(gold, preds, average="macro")
+            "f1": f1_score(gold, preds, average="macro"),
         }
-    
+
     if print_results:
         for fold, result in dict_performance.items():
             print(f"Fold {fold}:")
@@ -41,6 +54,88 @@ def evaluate_predictions(output_path, model_name, instruction_type, print_result
             print(f"Recall: {result['recall']}")
             print(f"F1: {result['f1']}")
             print("--------------------------------")
-        
+
     return dict_performance
 
+
+def llm_scores(y_true, y_pred, n_classes=18):
+    """Shared metrics for LLM predictions, where -1 means the output could not be parsed.
+
+    -1 counts as wrong. macro-F1 is taken over the 18 real labels only: H.scores would treat -1
+    as a 19th class with F1 = 0 and lower macro-F1 by a factor 18/19.
+    """
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    labels = list(range(n_classes))
+    return {
+        # balanced accuracy = mean recall over the 18 classes (no sklearn warning about the -1 "class")
+        "balanced_accuracy": recall_score(
+            y_true, y_pred, labels=labels, average="macro", zero_division=0
+        ),
+        "accuracy": accuracy_score(y_true, y_pred),
+        "macro_f1": f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0),
+        "parse_failure_rate": float(np.mean(y_pred == -1)),
+    }
+
+
+def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
+    """Turn generate.py's per-fold prediction files into a shared/results result dict.
+
+    Reads {pred_dir}/{model_name}_{instruction_type}_{k}.json for every CV fold k that exists (exact
+    file names) and maps each prediction back to its row of the train split, using the shared folds
+    (repeat 0), as in shared_setup.py. Then H.compare, A.results_table etc. work unchanged.
+    Does not save: call H.save_result(res) for runs worth keeping.
+
+    Caveats:
+    - oof_pred = -1 means "unparsable" or "fold not run". A.family_errors and A.misclassified read
+      -1 as D.classes[-1] (qwen3.8-max): filter oof_pred >= 0 for them and report the failure rate.
+    - Give each configuration (k, seed, instruction) its own --output_path or name, otherwise
+      files and results overwrite each other.
+    """
+    D = load_data()
+    folds = H.load_folds(D.train["id"].tolist(), repeats=1)
+    texts = D.train["text"].to_numpy()
+
+    oof_pred = np.full(len(D.train), -1)
+    rows = []
+    for r, k, tr, te in folds:
+        path = Path(pred_dir) / f"{model_name}_{instruction_type}_{k}.json"
+        if not path.exists():
+            continue
+        preds = json.loads(path.read_text())
+        assert len(preds) == len(te), f"fold {k}: {len(preds)} predictions for {len(te)} texts"
+        for i, row in enumerate(te):
+            p = preds[str(i)]
+            assert (
+                p["sentence"] == texts[row] and p["label"] == D.y[row]
+            ), f"fold {k}, item {i}: wrong order"
+            oof_pred[row] = p["predicted_label"]
+        rows.append(
+            {
+                "repeat": r,
+                "fold": k,
+                **llm_scores(D.y[te], oof_pred[te]),
+                "n_test": len(te),
+                "n_total": len(tr) + len(te),
+            }
+        )
+
+    assert rows, f"no prediction files for {model_name}_{instruction_type} in {pred_dir}"
+    if len(rows) < len(folds):
+        print(
+            f"note: {len(rows)} of {len(folds)} folds found; fine for a table, "
+            "but H.compare needs every fold of the baseline"
+        )
+    return {
+        "name": name or f"{model_name}/{instruction_type}",
+        "model": "llm",
+        "folds": rows,
+        "oof_pred": oof_pred,
+        "oof_proba": np.zeros((len(D.train), len(D.classes))),
+        "seconds": float("nan"),  # generate.py does not time runs
+        "runs": 1,
+        "config": {
+            "llm": model_name,
+            "instruction_type": instruction_type,
+            "pred_dir": str(pred_dir),
+        },
+    }
