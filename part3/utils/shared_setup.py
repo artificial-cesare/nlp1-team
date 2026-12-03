@@ -15,7 +15,11 @@ Notes:
 - part3/data/ is gitignored: copy the pickles to Snellius with scp.
 - Run held-out generations with their own --output_path (e.g. part3/predictions/heldout), otherwise
   {model}_{instr}_0.json overwrites CV fold 0's predictions.
-- Dev set: generate.py --fold 0 runs fold 0 only.
+- Dev set: fold 0 (431 texts, 24 prompts). Try prompts and settings with generate.py --fold 0,
+  then run only the chosen configurations on all 5 folds. Two caveats:
+  * choosing on fold 0 makes fold 0's score in the 5-fold result slightly optimistic;
+  * one fold gives one score, so dev runs are compared by eye; the Bayesian t-test (H.compare)
+    needs the 5-fold runs.
 """
 
 import pickle
