@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 import torch
 from peft import PeftModel
-from task import INSTRUCTION, LABELS, parse_label
+from task import INSTRUCTIONS, LABELS, parse_label
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 
@@ -252,6 +252,10 @@ if __name__ == "__main__":
     args.add_argument("--max_new_tokens", type=int, default=32)  # longest label is 8 tokens
     # generate: the model writes the name (framing A); score: rank the 18 names by likelihood (framing C)
     args.add_argument("--framing", type=str, default="generate", choices=["generate", "score"])
+    # minimal, expert or cues (see task.py); goes into the output file name
+    args.add_argument(
+        "--instruction_variant", type=str, default="minimal", choices=list(INSTRUCTIONS)
+    )
     args = args.parse_args()
 
     random.seed(args.seed)
@@ -262,7 +266,7 @@ if __name__ == "__main__":
 
     original_model_name = args.model_name.split("-ft")[0]
 
-    instruction = INSTRUCTION
+    instruction = INSTRUCTIONS[args.instruction_variant]
     if args.instruction_type == "few-shot":
         # We use num_examples_per_class sampled instances of each class from the training set as few-shot examples
         examples_folds = {}
@@ -354,8 +358,9 @@ if __name__ == "__main__":
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_label(generated_string)
 
-        # Save the predictions for fold (scoring runs get "-score", so they never overwrite generation runs)
-        run_type = args.instruction_type + ("-score" if args.framing == "score" else "")
+        # Save the predictions for fold: the variant and "-score" go into the name, so runs never overwrite each other
+        run_type = f"{args.instruction_type}-{args.instruction_variant}"
+        run_type += "-score" if args.framing == "score" else ""
         with open(
             os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}.json"),
             "w",

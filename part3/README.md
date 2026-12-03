@@ -6,15 +6,17 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 ## What's here
 
 - **`utils/task.py`**: the 18 labels (same order as `shared.data` classes, so label ids match
-  parts 1 and 2), a first instruction that lists the model names, and `parse_label`, which maps the
+  parts 1 and 2), the instruction variants (`INSTRUCTIONS`: minimal, expert, cues; see step 1 below),
+  and `parse_label`, which maps the
   LLM's answer back to a class (-1 if it names none). It takes the longest name it finds, so
   "glm-5.3-flash" isn't read as "glm-5.3".
 - **`utils/generate.py`** (course script, adapted): uses `task.py` instead of the news prompt and
   the A–D parser. Few-shot now really uses `--num_examples_per_class` examples per class, shuffles
   them (seeded with `--seed`, so order can be varied), and `--max_new_tokens` defaults to 32
-  instead of 300 (the longest name is 8 tokens). `--framing score` doesn't generate: it ranks the
-  18 names by their mean log-probability as the answer and writes `{model}_{instr}-score_{k}.json`
-  (read back with `predictions_to_result(..., "0-shot-score")`), with probabilities in `oof_proba`.
+  instead of 300 (the longest name is 8 tokens). `--instruction_variant` picks the instruction
+  (default `minimal`). `--framing score` doesn't generate: it ranks the 18 names by their mean
+  log-probability as the answer, with probabilities in `oof_proba`. Output files are named
+  `{model}_{instr}-{variant}[-score]_{fold}.json`, e.g. `qwen-0.5b-instruct_0-shot-cues-score_0.json`.
 - **`utils/shared_setup.py`**: builds `data/cross_validation_sets.pkl` from `shared/folds.json`
   (repeat 0, 5 folds grouped by prompt) and `data/heldout_set.pkl` (all of train vs. the held-out
   split). The tutorial's random split would put answers to the same prompt in train and validation.
@@ -33,7 +35,8 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    ```python
    from utils.eval_analysis_utils import predictions_to_result
    from shared import eval_harness as H, analysis as A
-   res = predictions_to_result("predictions", "qwen-0.5b-instruct", "0-shot")
+   res = predictions_to_result("predictions", "qwen-0.5b-instruct", "0-shot-minimal")
+   # a scoring run: "0-shot-minimal-score"; another variant: "few-shot-cues"
    H.save_result(res)   # only for runs worth keeping
    ```
 
@@ -44,9 +47,49 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
   all 5 folds.
 - **Unparsable answers (-1) count as wrong.** `family_errors` and `misclassified` would read -1 as
   qwen3.8-max, so filter `oof_pred >= 0` for those and report the failure rate next to them.
-- **Output files are `{model}_{instr}_{fold}.json`**, so two runs with different settings in the
-  same folder overwrite each other. Use a separate `--output_path` per configuration, and one for
-  the held-out run.
+- **Output file names include the instruction type, variant and framing**, but not yet k or
+  the seed (item 4 below), so few-shot runs that differ only in those overwrite each other: use a
+  separate `--output_path` for them, and one for the held-out run.
 - Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), there's no
   OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
   to steps 2 and 4.
+
+## Step 1 (0-shot / few-shot prompting): decisions so far
+
+Updated after every change, so this is the record for the write-up and the oral.
+
+1. **Models.** Main: **Qwen2.5-0.5B-Instruct**. It's cheap enough to run many prompt settings on
+   all 5 folds with several seeds, it's the tutorial's model, step 2 (LoRA) fine-tunes the same
+   base, and it ties to part 1's best result (a linear classifier on Qwen3-0.6B hidden states,
+   48.7%): the question becomes whether prompting gets out what that probe found. Second family:
+   **Llama-3.2-1B-Instruct** (`--model_name llama-1b-instruct`), the Llama closest in size, so a
+   family difference isn't mixed up with a 6× size difference (the course's Llama-3B). Final
+   settings only. It's gated: accept Meta's licence on Hugging Face and `huggingface-cli login`.
+2. **Framing.** **A (main):** the model writes the name and `parse_label` reads it; it's the only
+   framing where sampling settings mean anything. **C (comparison, `--framing score`):** nothing is
+   generated; each of the 18 names is put after "Answer:" and scored by its mean log-probability
+   (the end-of-answer token included, so `glm-5.3` only wins if the model expects the answer to
+   stop there, not continue to `glm-5.3-flash`). C is always valid, gives a probability per class,
+   and C right where A is wrong means the model "knew" but couldn't say it. **B (letters A–R) not
+   used:** small models favour early letters, and undoing that takes several reshuffled prompts
+   per text.
+   - Fixed on the way: in transformers 5 `apply_chat_template` returns a `BatchEncoding`, which the
+     course's `_prompt_ids` didn't unwrap, so prompting would have crashed on the first batch.
+   - Scoring recomputes the long prompt for each of the 18 names; fine for 0-shot, slower for
+     few-shot (reusing the prompt's cache would fix that if needed).
+3. **Instruction.** Three variants, each differing from `minimal` in one way
+   (`--instruction_variant`):
+   - `minimal`: the name list and "respond with the exact name". The baseline.
+   - `expert`: adds a role and what the task is (authorship of AI text; style, not topic). Does
+     describing the task help?
+   - `cues`: adds the style cues from our part-1 EDA (curly vs straight apostrophes, spaced vs
+     unspaced em dashes, Gemini's vocabulary, GPT's hedging, the Fable/GLM look-alikes). Does
+     domain knowledge in the prompt help a model that can't know these fictional models?
+   - Protocol: all variants on all 5 folds (0-shot on Qwen-0.5B takes minutes), so the Bayesian
+     test applies and fold 0 isn't over-used: 0-shot with framings A and C, few-shot (1 example per
+     class) with A only, as C is 18× the cost on long prompts.
+   - Expectation: 0-shot near chance (5.6%) for every variant, so an effect may only show with
+     examples. The share of unparsable answers per variant is a result too: the instruction changes
+     format compliance.
+   - Caveat: the cues come from EDA on the whole train split, which includes every CV validation
+     fold, so `cues` CV scores are slightly optimistic; the held-out split is clean.
