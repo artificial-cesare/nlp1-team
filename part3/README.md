@@ -12,7 +12,9 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 - **`utils/generate.py`** (course script, adapted): uses `task.py` instead of the news prompt and
   the A–D parser. Few-shot now really uses `--num_examples_per_class` examples per class, shuffles
   them (seeded with `--seed`, so order can be varied), and `--max_new_tokens` defaults to 32
-  instead of 300 (the longest name is 8 tokens).
+  instead of 300 (the longest name is 8 tokens). `--framing score` doesn't generate: it ranks the
+  18 names by their mean log-probability as the answer and writes `{model}_{instr}-score_{k}.json`
+  (read back with `predictions_to_result(..., "0-shot-score")`), with probabilities in `oof_proba`.
 - **`utils/shared_setup.py`**: builds `data/cross_validation_sets.pkl` from `shared/folds.json`
   (repeat 0, 5 folds grouped by prompt) and `data/heldout_set.pkl` (all of train vs. the held-out
   split). The tutorial's random split would put answers to the same prompt in train and validation.

@@ -90,12 +90,17 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
       -1 as D.classes[-1] (qwen3.8-max): filter oof_pred >= 0 for them and report the failure rate.
     - Give each configuration (k, seed, instruction) its own --output_path or name, otherwise
       files and results overwrite each other.
+    - Scoring runs (generate.py --framing score) are read with instruction_type "0-shot-score" or
+      "few-shot-score". Their oof_proba is the softmax of the 18 mean log-probabilities: a
+      normalised score (per-token geometric-mean probability), not a calibrated probability.
+      Generation runs have no scores, so their oof_proba stays zeros.
     """
     D = load_data()
     folds = H.load_folds(D.train["id"].tolist(), repeats=1)
     texts = D.train["text"].to_numpy()
 
     oof_pred = np.full(len(D.train), -1)
+    oof_proba = np.zeros((len(D.train), len(D.classes)))
     rows = []
     for r, k, tr, te in folds:
         path = Path(pred_dir) / f"{model_name}_{instruction_type}_{k}.json"
@@ -109,6 +114,9 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
                 p["sentence"] == texts[row] and p["label"] == D.y[row]
             ), f"fold {k}, item {i}: wrong order"
             oof_pred[row] = p["predicted_label"]
+            if "label_scores" in p:  # scoring run: softmax over the 18 label scores
+                scores = np.asarray(p["label_scores"])
+                oof_proba[row] = np.exp(scores - scores.max()) / np.exp(scores - scores.max()).sum()
         rows.append(
             {
                 "repeat": r,
@@ -130,7 +138,7 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
         "model": "llm",
         "folds": rows,
         "oof_pred": oof_pred,
-        "oof_proba": np.zeros((len(D.train), len(D.classes))),
+        "oof_proba": oof_proba,
         "seconds": float("nan"),  # generate.py does not time runs
         "runs": 1,
         "config": {
