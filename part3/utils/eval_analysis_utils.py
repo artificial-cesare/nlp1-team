@@ -19,7 +19,11 @@ def evaluate_predictions(output_path, model_name, instruction_type, print_result
     predictions and the model name and instruction type you have used, and returns the
     classification scores for each assessed fold."""
     predictions = os.listdir(output_path)
-    predictions = [p for p in predictions if (model_name + "_") in p and instruction_type in p]
+    predictions = [
+        p
+        for p in predictions
+        if (model_name + "_") in p and instruction_type in p and not p.endswith("_demos.json")
+    ]
 
     # Load predictions
     predictions_list = [
@@ -77,7 +81,7 @@ def llm_scores(y_true, y_pred, n_classes=18):
     }
 
 
-def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
+def predictions_to_result(pred_dir, model_name, instruction_type, name=None, strict=True):
     """Turn generate.py's per-fold prediction files into a shared/results result dict.
 
     Reads {pred_dir}/{model_name}_{instruction_type}_{k}.json for every CV fold k that exists (exact
@@ -85,17 +89,28 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
     (repeat 0), as in shared_setup.py. Then H.compare, A.results_table etc. work unchanged.
     Does not save: call H.save_result(res) for runs worth keeping.
 
+    strict=True (the main score) uses each text's greedy answer, so an answer that was unreadable
+    before any retry counts as wrong and parse_failure_rate is the greedy failure rate.
+    strict=False uses the answer after generate.py's sampled retries. Files without
+    "greedy_label" (scoring runs, older runs) give the same result either way.
+
     Caveats:
     - oof_pred = -1 means "unparsable" or "fold not run". A.family_errors and A.misclassified read
       -1 as D.classes[-1] (qwen3.8-max): filter oof_pred >= 0 for them and report the failure rate.
     - Give each configuration (k, seed, instruction) its own --output_path or name, otherwise
       files and results overwrite each other.
+    - Scoring runs (generate.py --framing score) are read with instruction_type "0-shot-score" or
+      "few-shot-score". Their oof_proba is the softmax of the 18 mean log-probabilities: a
+      normalised score (per-token geometric-mean probability), not a calibrated probability.
+      Vote runs (generate.py --num_samples N) get the vote shares as oof_proba. Plain generation
+      runs have neither, so their oof_proba stays zeros.
     """
     D = load_data()
     folds = H.load_folds(D.train["id"].tolist(), repeats=1)
     texts = D.train["text"].to_numpy()
 
     oof_pred = np.full(len(D.train), -1)
+    oof_proba = np.zeros((len(D.train), len(D.classes)))
     rows = []
     for r, k, tr, te in folds:
         path = Path(pred_dir) / f"{model_name}_{instruction_type}_{k}.json"
@@ -108,7 +123,16 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
             assert (
                 p["sentence"] == texts[row] and p["label"] == D.y[row]
             ), f"fold {k}, item {i}: wrong order"
-            oof_pred[row] = p["predicted_label"]
+            oof_pred[row] = (
+                p.get("greedy_label", p["predicted_label"]) if strict else p["predicted_label"]
+            )
+            if "label_scores" in p:  # scoring run: softmax over the 18 label scores
+                scores = np.asarray(p["label_scores"])
+                oof_proba[row] = np.exp(scores - scores.max()) / np.exp(scores - scores.max()).sum()
+            elif "vote_counts" in p:  # vote run: share of readable samples per class
+                counts = np.asarray(p["vote_counts"], dtype=float)
+                if counts.sum() > 0:
+                    oof_proba[row] = counts / counts.sum()
         rows.append(
             {
                 "repeat": r,
@@ -126,16 +150,18 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None):
             "but H.compare needs every fold of the baseline"
         )
     return {
-        "name": name or f"{model_name}/{instruction_type}",
+        # the after-retries score gets its own name, so saving it doesn't overwrite the strict one
+        "name": name or f"{model_name}/{instruction_type}" + ("" if strict else "-retries"),
         "model": "llm",
         "folds": rows,
         "oof_pred": oof_pred,
-        "oof_proba": np.zeros((len(D.train), len(D.classes))),
+        "oof_proba": oof_proba,
         "seconds": float("nan"),  # generate.py does not time runs
         "runs": 1,
         "config": {
             "llm": model_name,
             "instruction_type": instruction_type,
             "pred_dir": str(pred_dir),
+            "strict": strict,
         },
     }

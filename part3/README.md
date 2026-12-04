@@ -6,13 +6,24 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 ## What's here
 
 - **`utils/task.py`**: the 18 labels (same order as `shared.data` classes, so label ids match
-  parts 1 and 2), a first instruction that lists the model names, and `parse_label`, which maps the
+  parts 1 and 2), the instruction variants (`INSTRUCTIONS`: minimal, expert, cues; see step 1 below),
+  and `parse_label`, which maps the
   LLM's answer back to a class (-1 if it names none). It takes the longest name it finds, so
   "glm-5.3-flash" isn't read as "glm-5.3".
 - **`utils/generate.py`** (course script, adapted): uses `task.py` instead of the news prompt and
-  the A–D parser. Few-shot now really uses `--num_examples_per_class` examples per class, shuffles
-  them (seeded with `--seed`, so order can be varied), and `--max_new_tokens` defaults to 32
-  instead of 300 (the longest name is 8 tokens).
+  the A–D parser. Few-shot uses `--num_examples_per_class` (k) examples per class: `--seed`
+  decides which examples, `--order_seed` (default: same as `--seed`) only their order, and each
+  fold's examples are saved to `…_{fold}_demos.json` (ids and labels in prompt order).
+  `--max_new_tokens` defaults to 32 instead of 300 (the longest name is 8 tokens).
+  `--instruction_variant` picks the instruction (default `minimal`). `--framing score` doesn't
+  generate: it ranks the 18 names by their mean log-probability as the answer, with probabilities
+  in `oof_proba`. Unreadable greedy answers get up to 3 sampled retries (T = 1.0); each item keeps
+  its first answer (`greedy_string`, `greedy_label`) and a `retried` flag next to the final
+  `predicted_label`. `--num_samples N` (with `--temperature`, default 0.7) instead draws N answers
+  per text and takes the majority vote, with no retries. Output files carry every setting:
+  `{model}_0-shot-{variant}[-score|-vote{N}-t{T}]_{fold}.json` or
+  `{model}_few-shot-{variant}-k{k}-s{seed}-o{order_seed}[-score|-vote{N}-t{T}]_{fold}.json`, e.g.
+  `qwen-0.5b-instruct_few-shot-minimal-k2-s1-o1_0.json`.
 - **`utils/shared_setup.py`**: builds `data/cross_validation_sets.pkl` from `shared/folds.json`
   (repeat 0, 5 folds grouped by prompt) and `data/heldout_set.pkl` (all of train vs. the held-out
   split). The tutorial's random split would put answers to the same prompt in train and validation.
@@ -25,15 +36,68 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 1. Locally, once: `uv run python part3/utils/shared_setup.py`. The pickles aren't in git, so
    `scp part3/data/*.pkl` to Snellius.
 2. On Snellius, point the `.sh` scripts at your own venv (they still use the TA's paths) and run,
-   e.g. `generate.py --fold 0 --instruction_type few-shot`.
+   e.g. `generate.py --fold 0 --instruction_type few-shot`. **For step 1, use the sweep:**
+   `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on all 5 folds, plus
+   commented-out lines for the final vote and Llama runs), and `part3/generate-step1.sh` is a
+   SLURM job array that runs line N as task N. Set `PROJECT_HOME` and `VENV` at its top, then
+   from the project root:
+
+   ```bash
+   mkdir -p part3/logs
+   sbatch --array=1-2 part3/generate-step1.sh --fold 0      # quick test on the dev fold
+   sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
+   ```
+
+   Each task gets 2 h; raise `#SBATCH --time` if the k = 4 runs (about 11k-token prompts) don't
+   finish. Logs go to `part3/logs/step1_{job}_{task}.out`.
 3. Back locally, after copying the predictions folder back (from a notebook in `part3/`):
 
    ```python
    from utils.eval_analysis_utils import predictions_to_result
    from shared import eval_harness as H, analysis as A
-   res = predictions_to_result("predictions", "qwen-0.5b-instruct", "0-shot")
+   res = predictions_to_result("predictions", "qwen-0.5b-instruct", "0-shot-minimal")
+   # other runs: "0-shot-minimal-score", "few-shot-cues-k1-s0-o0"
+   # strict=True (default): greedy answers only; strict=False: after the sampled retries
+   # (saved as ".../0-shot-minimal-retries", so it doesn't overwrite the strict result)
    H.save_result(res)   # only for runs worth keeping
    ```
+
+### Running the step-5 (sampling) experiments
+
+Run these on the final setting from items 3–4. Shown here for 0-shot `minimal`; for few-shot, add
+the same `--instruction_type few-shot --num_examples_per_class k --seed s` as the greedy run, so
+the prompts are identical. Add the `--input_path`/`--output_path` from the `.sh` scripts. Leaving
+out `--fold` runs all 5 folds. Use `--fold 0` for a quick try.
+
+1. **Greedy (strict and after retries).** This is the normal run; nothing extra to run:
+   `python3 part3/utils/generate.py --instruction_variant minimal`
+2. **Framing C**, if it isn't there yet: the same command plus `--framing score`.
+3. **Vote:** the same command plus `--num_samples 10 --temperature 0.7`. Each text is sampled 10
+   times, so it costs about 10× a greedy run (more with few-shot's long prompts). Raise
+   `#SBATCH --time` in the `.sh` script and, for few-shot, lower `--batch_size` (e.g. 4) if it
+   runs out of GPU memory.
+4. Back locally, the four numbers to compare (per fold, then mean over the 5 folds):
+
+   ```python
+   import json, numpy as np
+   from utils.eval_analysis_utils import predictions_to_result, llm_scores
+   m = "qwen-0.5b-instruct"
+   greedy  = predictions_to_result("predictions", m, "0-shot-minimal")               # strict
+   retries = predictions_to_result("predictions", m, "0-shot-minimal", strict=False)
+   score   = predictions_to_result("predictions", m, "0-shot-minimal-score")         # framing C
+   vote    = predictions_to_result("predictions", m, "0-shot-minimal-vote10-t0.7")
+
+   # average single sample: score each of the 10 draws as its own run, then average
+   def single_sample(fold, run="0-shot-minimal-vote10-t0.7"):
+       p = json.load(open(f"predictions/{m}_{run}_{fold}.json")).values()
+       y = [v["label"] for v in p]
+       n = len(next(iter(p))["sample_labels"])
+       return np.mean([llm_scores(y, [v["sample_labels"][j] for v in p])["balanced_accuracy"]
+                       for j in range(n)])
+   ```
+
+   `H.compare` works on the results as for any other run. `vote["oof_proba"]` holds the vote
+   shares, which can be compared with `score["oof_proba"]`.
 
 ## Things to know
 
@@ -42,9 +106,85 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
   all 5 folds.
 - **Unparsable answers (-1) count as wrong.** `family_errors` and `misclassified` would read -1 as
   qwen3.8-max, so filter `oof_pred >= 0` for those and report the failure rate next to them.
-- **Output files are `{model}_{instr}_{fold}.json`**, so two runs with different settings in the
-  same folder overwrite each other. Use a separate `--output_path` per configuration, and one for
-  the held-out run.
+- **Output file names include every setting** (instruction type and variant, k, both seeds,
+  framing), so runs in the same folder don't overwrite each other. The held-out run still needs
+  its own `--output_path`: its single fold is also called 0.
 - Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), there's no
   OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
   to steps 2 and 4.
+
+## Step 1 (0-shot / few-shot prompting): decisions so far
+
+Updated after every change, so this is the record for the write-up and the oral.
+
+1. **Models.** Main: **Qwen2.5-0.5B-Instruct**. It's cheap enough to run many prompt settings on
+   all 5 folds with several seeds, it's the tutorial's model, step 2 (LoRA) fine-tunes the same
+   base, and it ties to part 1's best result (a linear classifier on Qwen3-0.6B hidden states,
+   48.7%): the question becomes whether prompting gets out what that probe found. Second family:
+   **Llama-3.2-1B-Instruct** (`--model_name llama-1b-instruct`), the Llama closest in size, so a
+   family difference isn't mixed up with a 6× size difference (the course's Llama-3B). Final
+   settings only. It's gated: accept Meta's licence on Hugging Face and `huggingface-cli login`.
+2. **Framing.** **A (main):** the model writes the name and `parse_label` reads it; it's the only
+   framing where sampling settings mean anything. **C (comparison, `--framing score`):** nothing is
+   generated; each of the 18 names is put after "Answer:" and scored by its mean log-probability
+   (the end-of-answer token included, so `glm-5.3` only wins if the model expects the answer to
+   stop there, not continue to `glm-5.3-flash`). C is always valid, gives a probability per class,
+   and C right where A is wrong means the model "knew" but couldn't say it. **B (letters A–R) not
+   used:** small models favour early letters, and undoing that takes several reshuffled prompts
+   per text.
+   - Fixed on the way: in transformers 5 `apply_chat_template` returns a `BatchEncoding`, which the
+     course's `_prompt_ids` didn't unwrap, so prompting would have crashed on the first batch.
+   - Scoring recomputes the long prompt for each of the 18 names; fine for 0-shot, slower for
+     few-shot (reusing the prompt's cache would fix that if needed).
+3. **Instruction.** Three variants, each differing from `minimal` in one way
+   (`--instruction_variant`):
+   - `minimal`: the name list and "respond with the exact name". The baseline.
+   - `expert`: adds a role and what the task is (authorship of AI text; style, not topic). Does
+     describing the task help?
+   - `cues`: adds the style cues from our part-1 EDA (curly vs straight apostrophes, spaced vs
+     unspaced em dashes, Gemini's vocabulary, GPT's hedging, the Fable/GLM look-alikes). Does
+     domain knowledge in the prompt help a model that can't know these fictional models?
+   - Protocol: all variants on all 5 folds (0-shot on Qwen-0.5B takes minutes), so the Bayesian
+     test applies and fold 0 isn't over-used: 0-shot with framings A and C, few-shot (1 example per
+     class) with A only, as C is 18× the cost on long prompts.
+   - Expectation: 0-shot near chance (5.6%) for every variant, so an effect may only show with
+     examples. The share of unparsable answers per variant is a result too: the instruction changes
+     format compliance.
+   - Caveat: the cues come from EDA on the whole train split, which includes every CV validation
+     fold, so `cues` CV scores are slightly optimistic; the held-out split is clean.
+4. **Examples (few-shot).** Framing A, instruction `minimal` (so the effects don't mix with item
+   3), 5 folds, 3 seeds per setting.
+   - Number: k = 1, 2, 4 random examples per class (prompts of about 3k, 5.5k and 11k tokens).
+     Does more help, or does a 0.5B model get worse on long prompts?
+   - Order: k = 1 with the same examples (`--seed 0`) in 3 orders (`--order_seed 0/1/2`). Before,
+     one seed decided both the examples and their order, so the two effects were mixed up.
+   - Recency bias: small models tend to answer the label of the last example. The `_demos.json`
+     files record the order, so we can count how often the prediction equals the last example's
+     label (against 1 in 18) without extra runs.
+   - Seeds: report mean ± sd across the 3 seeds; for the Bayesian test, average the seeds within
+     each fold and compare across the 5 folds (the folds are the same for every seed, so seeds
+     aren't CV repeats).
+   - Fixed on the way: the course's `evaluate_predictions` picks files by substring, so it would
+     have read the `_demos.json` files as predictions; it skips them now. It still lumps together
+     every k and seed of a few-shot run; `predictions_to_result` (exact names) doesn't.
+   - Considered, not run: all 18 answers to one training prompt as the examples (topic fixed, only
+     style differs), and picking examples similar to the text being classified.
+5. **Sampling (framing A).** "Sampling" means how the model picks each token of its answer: always
+   the most likely one (greedy, deterministic) or a random draw from its probabilities
+   (temperature reshapes them, top_p cuts the unlikely tail). It doesn't touch the data or the
+   examples. For classification, one random draw is on average no better than greedy, so a plain
+   temperature sweep would tell us little.
+   - Greedy is the main decoding. The course script quietly retried unreadable answers up to 3
+     times with sampling and kept only the last string, which hid the share of unreadable answers
+     and mixed greedy with sampled answers. Each item now keeps its greedy answer and a `retried`
+     flag. The main score is strict: the greedy answer, unreadable counts as wrong. The score after
+     retries is reported next to it (`predictions_to_result(..., strict=False)`).
+   - Self-consistency (`--num_samples 10 --temperature 0.7`), on the final setting only: 10
+     sampled answers per text, majority vote over the readable ones (unreadable only if all 10
+     are; ties go to the lowest label id). No retries, since the answers already are samples. The
+     vote shares go into `oof_proba`. Compare greedy, the average single sample, the vote and
+     framing C (see "Running the step-5 experiments"). If the vote beats greedy but not C, the
+     model "knows" the answer and the problem is in writing it out.
+   - T = 0.7 rather than 1.0: draws close to the model's own probabilities but with less of the
+     unlikely tail, the usual setting for self-consistency. Only one temperature is run (no
+     sweep, see above).

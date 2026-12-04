@@ -4,10 +4,11 @@ import json
 import os
 import pickle
 import random
+from collections.abc import Mapping
 
 import torch
 from peft import PeftModel
-from task import INSTRUCTION, LABELS, parse_label
+from task import INSTRUCTIONS, LABELS, parse_label
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 
@@ -37,6 +38,8 @@ class Generation:
 
         if model_name == "llama-3b-instruct":
             mid = "meta-llama/Llama-3.2-3B-Instruct"
+        elif model_name == "llama-1b-instruct":  # second family, closest in size to Qwen-0.5B
+            mid = "meta-llama/Llama-3.2-1B-Instruct"
         elif model_name == "qwen-0.5b-instruct":
             mid = "Qwen/Qwen2.5-0.5B-Instruct"
         elif model_name == "qwen-0.5b-instruct-ft-lora":
@@ -69,7 +72,7 @@ class Generation:
         t = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=True)
         if isinstance(t, torch.Tensor):
             t = t.tolist()
-        if isinstance(t, dict):
+        if isinstance(t, Mapping):  # transformers 5 returns a BatchEncoding, not a dict
             t = t["input_ids"]
         # apply_chat_template may return a nested batch of size 1
         if len(t) > 0 and isinstance(t[0], list):
@@ -176,6 +179,48 @@ class Generation:
             grouped.append(generated_strings[start : start + num_return_sequences])
         return generated_tokens, grouped
 
+    def score_labels(self, question: str, instruction: str) -> list:
+        """Framing C: score each of the 18 names as the answer, without generating.
+
+        Score = mean log-probability of the name's tokens plus the end-of-turn token, given the
+        same prompt as generation. The end token makes "glm-5.3" pay for stopping where
+        "glm-5.3-flash" would continue; the mean keeps long names from being penalised.
+        """
+        prompt = self._prompt_ids(question, instruction)
+        end = [self.tokenizer.eos_token_id]
+        answers = [
+            self.tokenizer(name, add_special_tokens=False)["input_ids"] + end for name in LABELS
+        ]
+
+        # One row per label: prompt + answer, right-padded so the real tokens keep their positions
+        rows = [prompt + answer for answer in answers]
+        width = max(len(row) for row in rows)
+        input_ids = torch.full((len(rows), width), self.tokenizer.pad_token_id)
+        attention_mask = torch.zeros((len(rows), width), dtype=torch.long)
+        for i, row in enumerate(rows):
+            input_ids[i, : len(row)] = torch.tensor(row)
+            attention_mask[i, : len(row)] = 1
+
+        # The logits at position t predict token t+1, so the answer (which starts at position
+        # len(prompt)) is predicted by positions len(prompt)-1 onwards. Only keep those logits:
+        # the full logits for 18 rows x prompt x vocabulary would not fit in memory for few-shot.
+        keep = width - len(prompt) + 1
+        with torch.inference_mode():
+            logits = self.model(
+                input_ids=input_ids.to(self.device),
+                attention_mask=attention_mask.to(self.device),
+                logits_to_keep=keep,
+            ).logits
+        logprobs = torch.log_softmax(
+            logits.float(), dim=-1
+        )  # kept position j = prompt position len(prompt)-1+j
+
+        scores = []
+        for i, answer in enumerate(answers):
+            token_logprobs = logprobs[i, torch.arange(len(answer)), torch.tensor(answer)]
+            scores.append(token_logprobs.mean().item())
+        return scores
+
 
 if __name__ == "__main__":
     # Parse arguments
@@ -189,20 +234,41 @@ if __name__ == "__main__":
         "--model_name",
         type=str,
         default="qwen-0.5b-instruct",
-        choices=["qwen-0.5b-instruct", "llama-3b-instruct", "qwen-0.5b-instruct-ft-lora"],
+        choices=[
+            "qwen-0.5b-instruct",
+            "llama-1b-instruct",
+            "llama-3b-instruct",
+            "qwen-0.5b-instruct-ft-lora",
+        ],
     )
     args.add_argument(
         "--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl"
     )
     args.add_argument("--output_path", type=str, default="/home/eilia/nlp1/part3/predictions")
-    args.add_argument("--seed", type=int, default=0)
+    args.add_argument("--seed", type=int, default=0)  # few-shot: which examples are drawn
+    args.add_argument(
+        "--order_seed", type=int, default=None
+    )  # few-shot: their order (default: --seed)
     args.add_argument("--adapter_path", type=str, default=None)
     args.add_argument("--num_examples_per_class", type=int, default=1)
     args.add_argument("--batch_size", type=int, default=16)
     args.add_argument("--max_new_tokens", type=int, default=32)  # longest label is 8 tokens
+    # generate: the model writes the name (framing A); score: rank the 18 names by likelihood (framing C)
+    args.add_argument("--framing", type=str, default="generate", choices=["generate", "score"])
+    # minimal, expert or cues (see task.py); goes into the output file name
+    args.add_argument(
+        "--instruction_variant", type=str, default="minimal", choices=list(INSTRUCTIONS)
+    )
+    # Self-consistency (framing A only): draw num_samples answers per text and take the majority
+    # vote instead of the greedy answer; 0 = off (greedy + retries)
+    args.add_argument("--num_samples", type=int, default=0)
+    args.add_argument("--temperature", type=float, default=0.7)  # only used with --num_samples
     args = args.parse_args()
+    if args.num_samples and args.framing == "score":
+        raise ValueError("--num_samples only works with --framing generate")
 
     random.seed(args.seed)
+    order_seed = args.seed if args.order_seed is None else args.order_seed
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -210,29 +276,36 @@ if __name__ == "__main__":
 
     original_model_name = args.model_name.split("-ft")[0]
 
-    instruction = INSTRUCTION
+    instruction = INSTRUCTIONS[args.instruction_variant]
     if args.instruction_type == "few-shot":
         # We use num_examples_per_class sampled instances of each class from the training set as few-shot examples
         examples_folds = {}
+        demos_folds = {}  # per fold: the examples' passage ids and labels, in prompt order
         for fold, data in sets[0].items():
             examples_text = "\n\nHere are some examples of inputs and outputs:\n"
             examples = data["training"]
+            ids = data.get("training_ids", list(range(len(examples))))
+
+            # Separate random streams, so the same --seed with another --order_seed keeps the
+            # examples and only changes their order
+            choice_rng = random.Random(args.seed)
+            order_rng = random.Random(order_seed)
 
             # Sample num_examples_per_class examples from each class
             gold_labels = [x[1] for x in examples]
-            unique_labels = list(set(gold_labels))
+            unique_labels = sorted(set(gold_labels))
             demos = []
             for l in unique_labels:
                 index_for_class = [i for i, x in enumerate(gold_labels) if x == l]
-                chosen_index = random.sample(index_for_class, args.num_examples_per_class)
-                demos += [(examples[i][0], LABELS[l]) for i in chosen_index]
-            random.shuffle(demos)  # seeded by --seed; otherwise classes always come in label order
+                demos += choice_rng.sample(index_for_class, args.num_examples_per_class)
+            order_rng.shuffle(demos)  # otherwise classes always come in label order
 
             # Match instruction / user turn: Answer: + model name
-            for text, name in demos:
-                examples_text += f"\nInput: {text}\nAnswer: {name}\n"
+            for i in demos:
+                examples_text += f"\nInput: {examples[i][0]}\nAnswer: {LABELS[examples[i][1]]}\n"
 
             examples_folds[fold] = instruction + examples_text
+            demos_folds[fold] = [{"id": ids[i], "label": examples[i][1]} for i in demos]
             print(examples_folds)
     elif args.instruction_type != "0-shot":
         raise ValueError(f"Instruction type {args.instruction_type} not found")
@@ -246,27 +319,74 @@ if __name__ == "__main__":
         data = list(data)
         n = len(data)
 
-        # Pass 1: batched greedy decoding
-        for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} greedy"):
-            batch = data[start : start + batch_size]
-            sentences = [s for s, _ in batch]
-            labels = [l for _, l in batch]
-
-            _, generated_strings = gen.generate_greedy_batch(sentences, instruction)
-
-            for offset, (sentence, label, generated_string) in enumerate(
-                zip(sentences, labels, generated_strings)
-            ):
-                idx = start + offset
+        if args.framing == "score":
+            # Framing C: score the 18 names per text, never invalid (pass 2 finds nothing to retry)
+            for idx, (sentence, label) in enumerate(tqdm(data, desc=f"fold {fold} scoring")):
+                scores = gen.score_labels(sentence, instruction)
+                best = max(range(len(LABELS)), key=lambda j: scores[j])
                 save_data_dict[fold][idx] = {
                     "sentence": sentence,
-                    "generated_string": generated_string,
-                    "predicted_label": parse_label(generated_string),
+                    "generated_string": LABELS[best],
+                    "predicted_label": best,
                     "label": label,
+                    "label_scores": scores,
                 }
+        elif args.num_samples > 0:
+            # Self-consistency: num_samples sampled answers per text, majority vote over the
+            # readable ones (-1 only if none is readable; ties go to the lowest label id)
+            for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} voting"):
+                batch = data[start : start + batch_size]
+                sentences = [s for s, _ in batch]
+                _, groups = gen.generate_samples_batch(
+                    sentences,
+                    instruction,
+                    num_return_sequences=args.num_samples,
+                    seed=seed + start,  # a new seed per batch, so batches don't share noise
+                    temperature=args.temperature,
+                )
+                if args.num_samples == 1:  # generate_samples_batch doesn't group a single sample
+                    groups = [[s] for s in groups]
 
-        # Pass 2: batched sampling retries for invalid predictions
-        for try_count in range(3):
+                for offset, ((sentence, label), samples) in enumerate(zip(batch, groups)):
+                    sample_labels = [parse_label(s) for s in samples]
+                    counts = [sample_labels.count(j) for j in range(len(LABELS))]
+                    best = max(range(len(LABELS)), key=lambda j: counts[j])
+                    save_data_dict[fold][start + offset] = {
+                        "sentence": sentence,
+                        "generated_string": LABELS[best] if counts[best] else "",
+                        "predicted_label": best if counts[best] else -1,
+                        "label": label,
+                        "samples": samples,
+                        "sample_labels": sample_labels,
+                        "vote_counts": counts,
+                    }
+        else:
+            # Pass 1: batched greedy decoding
+            for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} greedy"):
+                batch = data[start : start + batch_size]
+                sentences = [s for s, _ in batch]
+                labels = [l for _, l in batch]
+
+                _, generated_strings = gen.generate_greedy_batch(sentences, instruction)
+
+                for offset, (sentence, label, generated_string) in enumerate(
+                    zip(sentences, labels, generated_strings)
+                ):
+                    idx = start + offset
+                    save_data_dict[fold][idx] = {
+                        "sentence": sentence,
+                        "generated_string": generated_string,
+                        "predicted_label": parse_label(generated_string),
+                        "label": label,
+                        # the greedy answer, kept even if pass 2 retries: the strict score uses it
+                        "greedy_string": generated_string,
+                        "greedy_label": parse_label(generated_string),
+                        "retried": False,
+                    }
+
+        # Pass 2: batched sampling retries for invalid predictions (not for votes: they already
+        # are samples, and an all-unreadable vote should stay -1)
+        for try_count in range(0 if args.num_samples > 0 else 3):
             failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
@@ -288,16 +408,31 @@ if __name__ == "__main__":
                 for i, generated_string in zip(batch_idxs, generated_strings):
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_label(generated_string)
+                    save_data_dict[fold][i]["retried"] = True
 
-        # Save the predictions for fold
+        # Save the predictions for fold. Every setting goes into the name, so runs never overwrite
+        # each other: 0-shot-minimal, few-shot-cues-k2-s1-o1, ... plus "-score" for framing C and
+        # "-vote10-t0.7" for self-consistency
+        run_type = f"{args.instruction_type}-{args.instruction_variant}"
+        if args.instruction_type == "few-shot":
+            run_type += f"-k{args.num_examples_per_class}-s{args.seed}-o{order_seed}"
+        run_type += "-score" if args.framing == "score" else ""
+        if args.num_samples > 0:
+            run_type += f"-vote{args.num_samples}-t{args.temperature:g}"
         with open(
-            os.path.join(
-                args.output_path, f"{args.model_name}_{args.instruction_type}_{fold}.json"
-            ),
+            os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}.json"),
             "w",
         ) as f:
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
+
+        # Few-shot: which examples were in the prompt, in order (for the recency analysis)
+        if args.instruction_type == "few-shot":
+            with open(
+                os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}_demos.json"),
+                "w",
+            ) as f:
+                json.dump(demos_folds[fold], f, indent=4)
 
     predictions = {}
 
