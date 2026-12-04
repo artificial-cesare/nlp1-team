@@ -57,7 +57,10 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    Each task gets 2 h; raise `#SBATCH --time` if the k = 4 runs (about 11k-token prompts) don't
    finish. Logs go to `part3/logs/step1_{job}_{task}.out`.
 3. Back locally, after copying the predictions back
-   (`scp -r <user>@snellius.surf.nl:<repo>/part3/predictions part3/`), from a notebook in `part3/`:
+   (`scp -r <user>@snellius.surf.nl:<repo>/part3/predictions part3/`). **Items 3–4 are scored in
+   `part3/step1_scoring.ipynb`**: tables, Bayesian comparisons, seeds, orders and recency, with
+   missing runs skipped, so it also works while the sweep is running. By hand, from a notebook in
+   `part3/`:
 
    ```python
    from utils.eval_analysis_utils import predictions_to_result
@@ -198,6 +201,7 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
   `step1-configs.txt`)
 - [ ] Runs, items 3–4: fold-0 test (job 30151934), then the 19-run sweep (job 30151935, waits
   for the test)
+- [x] Scoring notebook for items 3–4 (`step1_scoring.ipynb`)
 - [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
 - [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
 - [ ] Held-out run of the final setting(s)
