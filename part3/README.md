@@ -85,6 +85,26 @@ The pickles aren't in git. From the Mac, in the repo folder:
 `scp part3/data/*.pkl <user>@snellius.surf.nl:<repo>/part3/data/`. Llama-1B (final runs only) also
 needs Meta's licence accepted on Hugging Face and `.venv/bin/hf auth login`.
 
+### Watching the jobs
+
+On Snellius, from the repo folder (`<job>` is the number before `_` in `squeue`):
+
+```bash
+squeue -u $USER                  # your jobs; --start adds Slurm's start-time guess
+watch -n 30 squeue -u $USER      # refreshes every 30 s, Ctrl+C to stop
+tail -f part3/logs/step1_<job>_<task>.out   # live log: "Config N: ..." and a progress bar per fold
+ls -lt part3/predictions | head  # newest prediction files, one per finished fold
+sacct -j <job> --format=JobID,State,ExitCode,Elapsed   # how finished tasks ended
+scancel <job>                    # stop the whole array (or <job>_<task> for one task)
+accinfo                          # compute budget left; myquota for disk
+```
+
+- `squeue` ST: `PD` pending, with the reason in brackets (`Priority`/`Resources`: waiting for a
+  GPU; `Dependency`: waiting for another job), `R` running, `CG` finishing.
+- `sacct` State: `COMPLETED` fine; `FAILED` Python error, see the end of the log; `TIMEOUT` hit the
+  2 h limit, raise `#SBATCH --time` in `generate-step1.sh`; `CANCELLED` stopped by hand or because
+  the job it waited for failed.
+
 ### Running the step-5 (sampling) experiments
 
 Run these on the final setting from items 3–4. Shown here for 0-shot `minimal`; for few-shot, add
