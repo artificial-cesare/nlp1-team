@@ -259,7 +259,13 @@ if __name__ == "__main__":
     args.add_argument(
         "--instruction_variant", type=str, default="minimal", choices=list(INSTRUCTIONS)
     )
+    # Self-consistency (framing A only): draw num_samples answers per text and take the majority
+    # vote instead of the greedy answer; 0 = off (greedy + retries)
+    args.add_argument("--num_samples", type=int, default=0)
+    args.add_argument("--temperature", type=float, default=0.7)  # only used with --num_samples
     args = args.parse_args()
+    if args.num_samples and args.framing == "score":
+        raise ValueError("--num_samples only works with --framing generate")
 
     random.seed(args.seed)
     order_seed = args.seed if args.order_seed is None else args.order_seed
@@ -325,6 +331,35 @@ if __name__ == "__main__":
                     "label": label,
                     "label_scores": scores,
                 }
+        elif args.num_samples > 0:
+            # Self-consistency: num_samples sampled answers per text, majority vote over the
+            # readable ones (-1 only if none is readable; ties go to the lowest label id)
+            for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} voting"):
+                batch = data[start : start + batch_size]
+                sentences = [s for s, _ in batch]
+                _, groups = gen.generate_samples_batch(
+                    sentences,
+                    instruction,
+                    num_return_sequences=args.num_samples,
+                    seed=seed + start,  # a new seed per batch, so batches don't share noise
+                    temperature=args.temperature,
+                )
+                if args.num_samples == 1:  # generate_samples_batch doesn't group a single sample
+                    groups = [[s] for s in groups]
+
+                for offset, ((sentence, label), samples) in enumerate(zip(batch, groups)):
+                    sample_labels = [parse_label(s) for s in samples]
+                    counts = [sample_labels.count(j) for j in range(len(LABELS))]
+                    best = max(range(len(LABELS)), key=lambda j: counts[j])
+                    save_data_dict[fold][start + offset] = {
+                        "sentence": sentence,
+                        "generated_string": LABELS[best] if counts[best] else "",
+                        "predicted_label": best if counts[best] else -1,
+                        "label": label,
+                        "samples": samples,
+                        "sample_labels": sample_labels,
+                        "vote_counts": counts,
+                    }
         else:
             # Pass 1: batched greedy decoding
             for start in tqdm(range(0, n, batch_size), desc=f"fold {fold} greedy"):
@@ -343,10 +378,15 @@ if __name__ == "__main__":
                         "generated_string": generated_string,
                         "predicted_label": parse_label(generated_string),
                         "label": label,
+                        # the greedy answer, kept even if pass 2 retries: the strict score uses it
+                        "greedy_string": generated_string,
+                        "greedy_label": parse_label(generated_string),
+                        "retried": False,
                     }
 
-        # Pass 2: batched sampling retries for invalid predictions
-        for try_count in range(3):
+        # Pass 2: batched sampling retries for invalid predictions (not for votes: they already
+        # are samples, and an all-unreadable vote should stay -1)
+        for try_count in range(0 if args.num_samples > 0 else 3):
             failed_idxs = [i for i in range(n) if save_data_dict[fold][i]["predicted_label"] == -1]
             if not failed_idxs:
                 break
@@ -368,13 +408,17 @@ if __name__ == "__main__":
                 for i, generated_string in zip(batch_idxs, generated_strings):
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_label(generated_string)
+                    save_data_dict[fold][i]["retried"] = True
 
         # Save the predictions for fold. Every setting goes into the name, so runs never overwrite
-        # each other: 0-shot-minimal, few-shot-cues-k2-s1-o1, ... plus "-score" for framing C
+        # each other: 0-shot-minimal, few-shot-cues-k2-s1-o1, ... plus "-score" for framing C and
+        # "-vote10-t0.7" for self-consistency
         run_type = f"{args.instruction_type}-{args.instruction_variant}"
         if args.instruction_type == "few-shot":
             run_type += f"-k{args.num_examples_per_class}-s{args.seed}-o{order_seed}"
         run_type += "-score" if args.framing == "score" else ""
+        if args.num_samples > 0:
+            run_type += f"-vote{args.num_samples}-t{args.temperature:g}"
         with open(
             os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}.json"),
             "w",
