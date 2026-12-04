@@ -1,0 +1,39 @@
+# One generate.py run per line (all 5 CV folds, Qwen-0.5B unless --model_name is given).
+# generate-step1.sh runs line N as array task N; comments and empty lines are skipped.
+# Defaults: --instruction_type 0-shot, --instruction_variant minimal, --framing generate,
+# --num_examples_per_class 1, --seed 0, --order_seed = --seed.
+
+# Item 3, instruction: 0-shot, framing A and C
+--instruction_variant minimal
+--instruction_variant expert
+--instruction_variant cues
+--instruction_variant minimal --framing score
+--instruction_variant expert --framing score
+--instruction_variant cues --framing score
+
+# Item 3, instruction: few-shot, 1 example per class, framing A
+# (the minimal line is also item 4's k=1, seed 0)
+--instruction_type few-shot --instruction_variant minimal
+--instruction_type few-shot --instruction_variant expert
+--instruction_type few-shot --instruction_variant cues
+
+# Item 4, number of examples: k = 1, 2, 4 with seeds 0, 1, 2 (minimal; k=1 seed 0 is above)
+--instruction_type few-shot --num_examples_per_class 1 --seed 1
+--instruction_type few-shot --num_examples_per_class 1 --seed 2
+--instruction_type few-shot --num_examples_per_class 2 --seed 0
+--instruction_type few-shot --num_examples_per_class 2 --seed 1
+--instruction_type few-shot --num_examples_per_class 2 --seed 2
+--instruction_type few-shot --num_examples_per_class 4 --seed 0
+--instruction_type few-shot --num_examples_per_class 4 --seed 1
+--instruction_type few-shot --num_examples_per_class 4 --seed 2
+
+# Item 4, order: k = 1, the examples of seed 0 in two more orders (order 0 is above)
+--instruction_type few-shot --num_examples_per_class 1 --seed 0 --order_seed 1
+--instruction_type few-shot --num_examples_per_class 1 --seed 0 --order_seed 2
+
+# After items 3-4 are in: the final setting with the vote (item 5) and with Llama-1B (item 1).
+# Uncomment and fill in the final instruction (and few-shot args if few-shot wins), then submit
+# only these lines: they become lines 20-22, so `sbatch --array=20-22 part3/generate-step1.sh`.
+# --instruction_variant FINAL --num_samples 10 --temperature 0.7
+# --instruction_variant FINAL --model_name llama-1b-instruct
+# --instruction_variant FINAL --model_name llama-1b-instruct --framing score
