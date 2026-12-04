@@ -245,7 +245,10 @@ if __name__ == "__main__":
         "--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl"
     )
     args.add_argument("--output_path", type=str, default="/home/eilia/nlp1/part3/predictions")
-    args.add_argument("--seed", type=int, default=0)
+    args.add_argument("--seed", type=int, default=0)  # few-shot: which examples are drawn
+    args.add_argument(
+        "--order_seed", type=int, default=None
+    )  # few-shot: their order (default: --seed)
     args.add_argument("--adapter_path", type=str, default=None)
     args.add_argument("--num_examples_per_class", type=int, default=1)
     args.add_argument("--batch_size", type=int, default=16)
@@ -259,6 +262,7 @@ if __name__ == "__main__":
     args = args.parse_args()
 
     random.seed(args.seed)
+    order_seed = args.seed if args.order_seed is None else args.order_seed
 
     # Load cross validation sets
     with open(args.input_path, "rb") as f:
@@ -270,25 +274,32 @@ if __name__ == "__main__":
     if args.instruction_type == "few-shot":
         # We use num_examples_per_class sampled instances of each class from the training set as few-shot examples
         examples_folds = {}
+        demos_folds = {}  # per fold: the examples' passage ids and labels, in prompt order
         for fold, data in sets[0].items():
             examples_text = "\n\nHere are some examples of inputs and outputs:\n"
             examples = data["training"]
+            ids = data.get("training_ids", list(range(len(examples))))
+
+            # Separate random streams, so the same --seed with another --order_seed keeps the
+            # examples and only changes their order
+            choice_rng = random.Random(args.seed)
+            order_rng = random.Random(order_seed)
 
             # Sample num_examples_per_class examples from each class
             gold_labels = [x[1] for x in examples]
-            unique_labels = list(set(gold_labels))
+            unique_labels = sorted(set(gold_labels))
             demos = []
             for l in unique_labels:
                 index_for_class = [i for i, x in enumerate(gold_labels) if x == l]
-                chosen_index = random.sample(index_for_class, args.num_examples_per_class)
-                demos += [(examples[i][0], LABELS[l]) for i in chosen_index]
-            random.shuffle(demos)  # seeded by --seed; otherwise classes always come in label order
+                demos += choice_rng.sample(index_for_class, args.num_examples_per_class)
+            order_rng.shuffle(demos)  # otherwise classes always come in label order
 
             # Match instruction / user turn: Answer: + model name
-            for text, name in demos:
-                examples_text += f"\nInput: {text}\nAnswer: {name}\n"
+            for i in demos:
+                examples_text += f"\nInput: {examples[i][0]}\nAnswer: {LABELS[examples[i][1]]}\n"
 
             examples_folds[fold] = instruction + examples_text
+            demos_folds[fold] = [{"id": ids[i], "label": examples[i][1]} for i in demos]
             print(examples_folds)
     elif args.instruction_type != "0-shot":
         raise ValueError(f"Instruction type {args.instruction_type} not found")
@@ -358,8 +369,11 @@ if __name__ == "__main__":
                     save_data_dict[fold][i]["generated_string"] = generated_string
                     save_data_dict[fold][i]["predicted_label"] = parse_label(generated_string)
 
-        # Save the predictions for fold: the variant and "-score" go into the name, so runs never overwrite each other
+        # Save the predictions for fold. Every setting goes into the name, so runs never overwrite
+        # each other: 0-shot-minimal, few-shot-cues-k2-s1-o1, ... plus "-score" for framing C
         run_type = f"{args.instruction_type}-{args.instruction_variant}"
+        if args.instruction_type == "few-shot":
+            run_type += f"-k{args.num_examples_per_class}-s{args.seed}-o{order_seed}"
         run_type += "-score" if args.framing == "score" else ""
         with open(
             os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}.json"),
@@ -367,6 +381,14 @@ if __name__ == "__main__":
         ) as f:
             # JSON keys must be strings
             json.dump({str(k): v for k, v in save_data_dict[fold].items()}, f, indent=4)
+
+        # Few-shot: which examples were in the prompt, in order (for the recency analysis)
+        if args.instruction_type == "few-shot":
+            with open(
+                os.path.join(args.output_path, f"{args.model_name}_{run_type}_{fold}_demos.json"),
+                "w",
+            ) as f:
+                json.dump(demos_folds[fold], f, indent=4)
 
     predictions = {}
 

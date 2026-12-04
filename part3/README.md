@@ -11,12 +11,15 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
   LLM's answer back to a class (-1 if it names none). It takes the longest name it finds, so
   "glm-5.3-flash" isn't read as "glm-5.3".
 - **`utils/generate.py`** (course script, adapted): uses `task.py` instead of the news prompt and
-  the A–D parser. Few-shot now really uses `--num_examples_per_class` examples per class, shuffles
-  them (seeded with `--seed`, so order can be varied), and `--max_new_tokens` defaults to 32
-  instead of 300 (the longest name is 8 tokens). `--instruction_variant` picks the instruction
-  (default `minimal`). `--framing score` doesn't generate: it ranks the 18 names by their mean
-  log-probability as the answer, with probabilities in `oof_proba`. Output files are named
-  `{model}_{instr}-{variant}[-score]_{fold}.json`, e.g. `qwen-0.5b-instruct_0-shot-cues-score_0.json`.
+  the A–D parser. Few-shot uses `--num_examples_per_class` (k) examples per class: `--seed`
+  decides which examples, `--order_seed` (default: same as `--seed`) only their order, and each
+  fold's examples are saved to `…_{fold}_demos.json` (ids and labels in prompt order).
+  `--max_new_tokens` defaults to 32 instead of 300 (the longest name is 8 tokens).
+  `--instruction_variant` picks the instruction (default `minimal`). `--framing score` doesn't
+  generate: it ranks the 18 names by their mean log-probability as the answer, with probabilities
+  in `oof_proba`. Output files carry every setting: `{model}_0-shot-{variant}[-score]_{fold}.json`
+  or `{model}_few-shot-{variant}-k{k}-s{seed}-o{order_seed}[-score]_{fold}.json`, e.g.
+  `qwen-0.5b-instruct_few-shot-minimal-k2-s1-o1_0.json`.
 - **`utils/shared_setup.py`**: builds `data/cross_validation_sets.pkl` from `shared/folds.json`
   (repeat 0, 5 folds grouped by prompt) and `data/heldout_set.pkl` (all of train vs. the held-out
   split). The tutorial's random split would put answers to the same prompt in train and validation.
@@ -36,7 +39,7 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    from utils.eval_analysis_utils import predictions_to_result
    from shared import eval_harness as H, analysis as A
    res = predictions_to_result("predictions", "qwen-0.5b-instruct", "0-shot-minimal")
-   # a scoring run: "0-shot-minimal-score"; another variant: "few-shot-cues"
+   # other runs: "0-shot-minimal-score", "few-shot-cues-k1-s0-o0"
    H.save_result(res)   # only for runs worth keeping
    ```
 
@@ -47,9 +50,9 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
   all 5 folds.
 - **Unparsable answers (-1) count as wrong.** `family_errors` and `misclassified` would read -1 as
   qwen3.8-max, so filter `oof_pred >= 0` for those and report the failure rate next to them.
-- **Output file names include the instruction type, variant and framing**, but not yet k or
-  the seed (item 4 below), so few-shot runs that differ only in those overwrite each other: use a
-  separate `--output_path` for them, and one for the held-out run.
+- **Output file names include every setting** (instruction type and variant, k, both seeds,
+  framing), so runs in the same folder don't overwrite each other. The held-out run still needs
+  its own `--output_path`: its single fold is also called 0.
 - Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), there's no
   OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
   to steps 2 and 4.
@@ -93,3 +96,20 @@ Updated after every change, so this is the record for the write-up and the oral.
      format compliance.
    - Caveat: the cues come from EDA on the whole train split, which includes every CV validation
      fold, so `cues` CV scores are slightly optimistic; the held-out split is clean.
+4. **Examples (few-shot).** Framing A, instruction `minimal` (so the effects don't mix with item
+   3), 5 folds, 3 seeds per setting.
+   - Number: k = 1, 2, 4 random examples per class (prompts of about 3k, 5.5k and 11k tokens).
+     Does more help, or does a 0.5B model get worse on long prompts?
+   - Order: k = 1 with the same examples (`--seed 0`) in 3 orders (`--order_seed 0/1/2`). Before,
+     one seed decided both the examples and their order, so the two effects were mixed up.
+   - Recency bias: small models tend to answer the label of the last example. The `_demos.json`
+     files record the order, so we can count how often the prediction equals the last example's
+     label (against 1 in 18) without extra runs.
+   - Seeds: report mean ± sd across the 3 seeds; for the Bayesian test, average the seeds within
+     each fold and compare across the 5 folds (the folds are the same for every seed, so seeds
+     aren't CV repeats).
+   - Fixed on the way: the course's `evaluate_predictions` picks files by substring, so it would
+     have read the `_demos.json` files as predictions; it skips them now. It still lumps together
+     every k and seed of a few-shot run; `predictions_to_result` (exact names) doesn't.
+   - Considered, not run: all 18 answers to one training prompt as the examples (topic fixed, only
+     style differs), and picking examples similar to the text being classified.

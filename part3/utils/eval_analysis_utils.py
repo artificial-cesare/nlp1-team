@@ -19,7 +19,11 @@ def evaluate_predictions(output_path, model_name, instruction_type, print_result
     predictions and the model name and instruction type you have used, and returns the
     classification scores for each assessed fold."""
     predictions = os.listdir(output_path)
-    predictions = [p for p in predictions if (model_name + "_") in p and instruction_type in p]
+    predictions = [
+        p
+        for p in predictions
+        if (model_name + "_") in p and instruction_type in p and not p.endswith("_demos.json")
+    ]
 
     # Load predictions
     predictions_list = [
