@@ -9,19 +9,17 @@
 #SBATCH --output=part3/logs/step1_%A_%a.out
 
 # Step 1 sweep: array task N runs line N of part3/step1-configs.txt (comments and empty lines
-# skipped). Submit from the project root, after `mkdir -p part3/logs`:
-#   sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
+# skipped). Setup: see part3/README.md, "Snellius setup". Submit from the repo root, after
+# `mkdir -p part3/logs`:
+#   bash part3/submit-step1.sh [job id to wait for]    (all lines; see that script)
 # Anything after the script name is added to every run, e.g. a quick try on the dev fold:
 #   sbatch --array=1-2 part3/generate-step1.sh --fold 0
 
 date '+[%H:%M:%S-%d/%m/%y]'
 
-# Change these to your own project folder and virtual environment
-PROJECT_HOME=${HOME}/nlp1
-VENV=${HOME}/nlp1/.venv
-
-cd "${PROJECT_HOME}" || exit 1
-source "${VENV}/bin/activate"
+# Runs from the folder you submitted from (the repo root), with the repo's uv venv (`uv sync`)
+cd "${SLURM_SUBMIT_DIR}" || exit 1
+source .venv/bin/activate
 
 CONFIG=$(grep -vE '^\s*(#|$)' part3/step1-configs.txt | sed -n "${SLURM_ARRAY_TASK_ID}p")
 if [ -z "${CONFIG}" ]; then

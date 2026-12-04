@@ -69,7 +69,12 @@ class Generation:
             {"role": "system", "content": instruction},
             {"role": "user", "content": f"Input: {question}\nAnswer:"},
         ]
-        t = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=True)
+        # Llama 3.2's template writes today's date into the system message, so the prompt would
+        # change from day to day; a fixed date (the template's own fallback) keeps runs
+        # reproducible. Qwen's template has no date and ignores it.
+        t = self.tokenizer.apply_chat_template(
+            messages, add_generation_prompt=True, tokenize=True, date_string="26 Jul 2024"
+        )
         if isinstance(t, torch.Tensor):
             t = t.tolist()
         if isinstance(t, Mapping):  # transformers 5 returns a BatchEncoding, not a dict

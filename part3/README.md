@@ -35,22 +35,32 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 
 1. Locally, once: `uv run python part3/utils/shared_setup.py`. The pickles aren't in git, so
    `scp part3/data/*.pkl` to Snellius.
-2. On Snellius, point the `.sh` scripts at your own venv (they still use the TA's paths) and run,
-   e.g. `generate.py --fold 0 --instruction_type few-shot`. **For step 1, use the sweep:**
-   `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on all 5 folds, plus
-   commented-out lines for the final vote and Llama runs), and `part3/generate-step1.sh` is a
-   SLURM job array that runs line N as task N. Set `PROJECT_HOME` and `VENV` at its top, then
-   from the project root:
+2. On Snellius (setup below). The course's `.sh` scripts still use the TA's venv paths. **For
+   step 1, use the sweep:** `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on
+   all 5 folds, plus commented-out lines for the final vote and Llama runs), and
+   `part3/generate-step1.sh` is a SLURM job array that runs line N as task N. It runs from the
+   folder you submit from and uses the repo's `.venv`, so there's nothing to edit. From the repo
+   root:
 
    ```bash
    mkdir -p part3/logs
    sbatch --array=1-2 part3/generate-step1.sh --fold 0      # quick test on the dev fold
-   sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
+   squeue -u $USER                                          # the test's job id: 1234567_[1-2]
+   bash part3/submit-step1.sh 1234567                       # all 19 runs, once the test succeeded
    ```
+
+   `submit-step1.sh` submits every line of the config list on all 5 folds. With a job id, the
+   sweep waits (`(Dependency)` in `squeue`) until that job finished without errors, and is
+   cancelled if it failed; without one it starts right away. Check a test log with
+   `tail part3/logs/step1_*`: it should end with a date, no traceback.
 
    Each task gets 2 h; raise `#SBATCH --time` if the k = 4 runs (about 11k-token prompts) don't
    finish. Logs go to `part3/logs/step1_{job}_{task}.out`.
-3. Back locally, after copying the predictions folder back (from a notebook in `part3/`):
+3. Back locally, after copying the predictions back
+   (`scp -r <user>@snellius.surf.nl:<repo>/part3/predictions part3/`). **Items 3–4 are scored in
+   `part3/step1_scoring.ipynb`**: tables, Bayesian comparisons, seeds, orders and recency, with
+   missing runs skipped, so it also works while the sweep is running. By hand, from a notebook in
+   `part3/`:
 
    ```python
    from utils.eval_analysis_utils import predictions_to_result
@@ -60,7 +70,55 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    # strict=True (default): greedy answers only; strict=False: after the sampled retries
    # (saved as ".../0-shot-minimal-retries", so it doesn't overwrite the strict result)
    H.save_result(res)   # only for runs worth keeping
+
+   # several seeds of one setting -> one result per fold for H.compare (item 4)
+   from utils.eval_analysis_utils import average_seeds
+   k2 = average_seeds([predictions_to_result("predictions", "qwen-0.5b-instruct",
+                                             f"few-shot-minimal-k2-s{s}-o{s}") for s in range(3)],
+                    "qwen-0.5b-instruct/few-shot-minimal-k2-seeds")
+   k2["seed_summary"]["balanced_accuracy"]   # {"mean": ..., "sd": ...} across the 3 seeds
+
+   # recency bias: how often the answer is the last example's label, per fold (item 4)
+   import pandas as pd
+   from utils.eval_analysis_utils import recency_rate
+   pd.DataFrame(recency_rate("predictions", "qwen-0.5b-instruct", "few-shot-minimal-k1-s0-o1"))
    ```
+
+### Snellius setup (once, from a fresh clone)
+
+On Snellius, in the repo folder:
+
+```bash
+git checkout kazik-pizza && git pull                  # a fresh clone is on main
+curl -LsSf https://astral.sh/uv/install.sh | sh       # once; then log out and in again
+uv sync                                               # gets Python 3.12 and makes .venv here
+mkdir -p part3/data part3/logs
+.venv/bin/hf download Qwen/Qwen2.5-0.5B-Instruct      # model into ~/.cache, on the login node
+```
+
+The pickles aren't in git. From the Mac, in the repo folder:
+`scp part3/data/*.pkl <user>@snellius.surf.nl:<repo>/part3/data/`. Llama-1B (final runs only) also
+needs Meta's licence accepted on Hugging Face and `.venv/bin/hf auth login`.
+
+### Watching the jobs
+
+On Snellius, from the repo folder (`<job>` is the number before `_` in `squeue`):
+
+```bash
+squeue -u $USER                  # your jobs; --start adds Slurm's start-time guess
+watch -n 30 squeue -u $USER      # refreshes every 30 s, Ctrl+C to stop
+tail -f part3/logs/step1_<job>_<task>.out   # live log: "Config N: ..." and a progress bar per fold
+ls -lt part3/predictions | head  # newest prediction files, one per finished fold
+sacct -j <job> --format=JobID,State,ExitCode,Elapsed   # how finished tasks ended
+scancel <job>                    # stop the whole array (or <job>_<task> for one task)
+accinfo                          # compute budget left; myquota for disk
+```
+
+- `squeue` ST: `PD` pending, with the reason in brackets (`Priority`/`Resources`: waiting for a
+  GPU; `Dependency`: waiting for another job), `R` running, `CG` finishing.
+- `sacct` State: `COMPLETED` fine; `FAILED` Python error, see the end of the log; `TIMEOUT` hit the
+  2 h limit, raise `#SBATCH --time` in `generate-step1.sh`; `CANCELLED` stopped by hand or because
+  the job it waited for failed.
 
 ### Running the step-5 (sampling) experiments
 
@@ -99,6 +157,26 @@ out `--fold` runs all 5 folds. Use `--fold 0` for a quick try.
    `H.compare` works on the results as for any other run. `vote["oof_proba"]` holds the vote
    shares, which can be compared with `score["oof_proba"]`.
 
+### The held-out run (final settings only)
+
+Once per final setting, after the CV runs have chosen it. The held-out pickle has one "fold" (0):
+all of train as training, the held-out split as validation. `generate-step1.sh` puts the extra
+arguments last, so they replace its input and output paths. N is the config line of the final
+setting:
+
+```bash
+sbatch --array=N part3/generate-step1.sh \
+  --input_path part3/data/heldout_set.pkl --output_path part3/predictions/heldout
+```
+
+Back locally:
+
+```python
+from utils.eval_analysis_utils import heldout_scores
+heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
+# llm_scores + per-text predictions, like H.final_test in parts 1 and 2
+```
+
 ## Things to know
 
 - **Dev set is fold 0** (431 texts). Try settings there, then run only the chosen ones on all
@@ -113,6 +191,27 @@ out `--fold` runs all 5 folds. Use `--fold 0` for a quick try.
   OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
   to steps 2 and 4.
 
+## Step 1 (0-shot / few-shot prompting): status
+
+- [x] Decisions 1–5 (log below) implemented in `generate.py`, `task.py` and
+  `eval_analysis_utils.py`
+- [x] Analysis code: `predictions_to_result` (strict / after retries), `average_seeds`,
+  `recency_rate`, `heldout_scores`
+- [x] Snellius setup and sweep scripts (`generate-step1.sh`, `submit-step1.sh`,
+  `step1-configs.txt`)
+- [ ] Runs, items 3–4: fold-0 test (job 30151934), then the 19-run sweep (job 30151935, waits
+  for the test)
+- [x] Scoring notebook for items 3–4 (`step1_scoring.ipynb`)
+- [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
+- [x] Snellius venv rebuilt in `~/nlp1-team` (it broke when the repo folder was moved); Llama
+  licence accepted, `hf auth login` done, fixed date in Llama's prompt
+- [x] Llama-1B downloaded on Snellius (`--exclude "original/*"`, the Meta-format copy isn't needed)
+- [ ] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
+  with `--model_name llama-1b-instruct`)
+- [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
+- [ ] Held-out run of the final setting(s)
+- [ ] Write-up
+
 ## Step 1 (0-shot / few-shot prompting): decisions so far
 
 Updated after every change, so this is the record for the write-up and the oral.
@@ -123,7 +222,12 @@ Updated after every change, so this is the record for the write-up and the oral.
    48.7%): the question becomes whether prompting gets out what that probe found. Second family:
    **Llama-3.2-1B-Instruct** (`--model_name llama-1b-instruct`), the Llama closest in size, so a
    family difference isn't mixed up with a 6× size difference (the course's Llama-3B). Final
-   settings only. It's gated: accept Meta's licence on Hugging Face and `huggingface-cli login`.
+   settings only. It's gated: accept Meta's licence on Hugging Face and `.venv/bin/hf auth login`.
+   - Fixed on the way: Llama 3.2's chat template writes today's date into the system message
+     ("Cutting Knowledge Date: December 2023, Today Date: …"), so the prompt changed from day to
+     day. `generate.py` now passes a fixed `date_string` (the template's fallback, 26 Jul 2024).
+     The knowledge-date line stays: it's part of Llama's own system message. Qwen's template has
+     no date, so its prompts are unchanged.
 2. **Framing.** **A (main):** the model writes the name and `parse_label` reads it; it's the only
    framing where sampling settings mean anything. **C (comparison, `--framing score`):** nothing is
    generated; each of the 18 names is put after "Answer:" and scored by its mean log-probability
@@ -160,10 +264,12 @@ Updated after every change, so this is the record for the write-up and the oral.
      one seed decided both the examples and their order, so the two effects were mixed up.
    - Recency bias: small models tend to answer the label of the last example. The `_demos.json`
      files record the order, so we can count how often the prediction equals the last example's
-     label (against 1 in 18) without extra runs.
+     label (against 1 in 18) without extra runs: `recency_rate`, which also gives how often the
+     true label is that label. A model that just likes that class would score high in every
+     order, so the 3 order runs (same examples, a different last label) separate the two.
    - Seeds: report mean ± sd across the 3 seeds; for the Bayesian test, average the seeds within
      each fold and compare across the 5 folds (the folds are the same for every seed, so seeds
-     aren't CV repeats).
+     aren't CV repeats). `average_seeds` does both; the same works for the 3 orders.
    - Fixed on the way: the course's `evaluate_predictions` picks files by substring, so it would
      have read the `_demos.json` files as predictions; it skips them now. It still lumps together
      every k and seed of a few-shot run; `predictions_to_result` (exact names) doesn't.
