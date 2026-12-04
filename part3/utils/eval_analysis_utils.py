@@ -253,3 +253,33 @@ def recency_rate(pred_dir, model_name, run, strict=True):
         )
     assert rows, f"no prediction + demos files for {model_name}_{run} in {pred_dir}"
     return rows
+
+
+def heldout_scores(pred_dir, model_name, run, strict=True):
+    """Score a held-out run: the single final evaluation of a chosen setting (step 1).
+
+    Reads {pred_dir}/{model_name}_{run}_0.json from generate.py with --input_path
+    part3/data/heldout_set.pkl (its one "fold" is 0, so use its own --output_path, e.g.
+    part3/predictions/heldout). Checks that the texts and labels are the held-out split's, in order.
+    Returns llm_scores plus the predictions, the LLM counterpart of H.final_test. strict as in
+    predictions_to_result.
+    """
+    D = load_data()
+    path = Path(pred_dir) / f"{model_name}_{run}_0.json"
+    preds = json.loads(path.read_text())
+    texts, y_test = D.test["text"].to_numpy(), D.y_test
+    assert len(preds) == len(y_test), f"{len(preds)} predictions for {len(y_test)} held-out texts"
+
+    pred = np.full(len(y_test), -1)
+    for i in range(len(y_test)):
+        p = preds[str(i)]
+        assert p["sentence"] == texts[i] and p["label"] == y_test[i], f"item {i}: wrong order"
+        pred[i] = p.get("greedy_label", p["predicted_label"]) if strict else p["predicted_label"]
+
+    return {
+        "model": "llm",
+        "name": f"{model_name}/{run}" + ("" if strict else "-retries"),
+        **llm_scores(y_test, pred),
+        "n_test": len(y_test),
+        "pred": pred,
+    }

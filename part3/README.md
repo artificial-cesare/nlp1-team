@@ -154,6 +154,26 @@ out `--fold` runs all 5 folds. Use `--fold 0` for a quick try.
    `H.compare` works on the results as for any other run. `vote["oof_proba"]` holds the vote
    shares, which can be compared with `score["oof_proba"]`.
 
+### The held-out run (final settings only)
+
+Once per final setting, after the CV runs have chosen it. The held-out pickle has one "fold" (0):
+all of train as training, the held-out split as validation. `generate-step1.sh` puts the extra
+arguments last, so they replace its input and output paths. N is the config line of the final
+setting:
+
+```bash
+sbatch --array=N part3/generate-step1.sh \
+  --input_path part3/data/heldout_set.pkl --output_path part3/predictions/heldout
+```
+
+Back locally:
+
+```python
+from utils.eval_analysis_utils import heldout_scores
+heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
+# llm_scores + per-text predictions, like H.final_test in parts 1 and 2
+```
+
 ## Things to know
 
 - **Dev set is fold 0** (431 texts). Try settings there, then run only the chosen ones on all
@@ -167,6 +187,21 @@ out `--fold` runs all 5 folds. Use `--fold 0` for a quick try.
 - Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), there's no
   OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
   to steps 2 and 4.
+
+## Step 1 (0-shot / few-shot prompting): status
+
+- [x] Decisions 1–5 (log below) implemented in `generate.py`, `task.py` and
+  `eval_analysis_utils.py`
+- [x] Analysis code: `predictions_to_result` (strict / after retries), `average_seeds`,
+  `recency_rate`, `heldout_scores`
+- [x] Snellius setup and sweep scripts (`generate-step1.sh`, `submit-step1.sh`,
+  `step1-configs.txt`)
+- [ ] Runs, items 3–4: fold-0 test (job 30151934), then the 19-run sweep (job 30151935, waits
+  for the test)
+- [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
+- [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
+- [ ] Held-out run of the final setting(s)
+- [ ] Write-up
 
 ## Step 1 (0-shot / few-shot prompting): decisions so far
 
