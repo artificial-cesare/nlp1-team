@@ -203,6 +203,9 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
   for the test)
 - [x] Scoring notebook for items 3–4 (`step1_scoring.ipynb`)
 - [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
+- [x] Snellius venv rebuilt in `~/nlp1-team` (it broke when the repo folder was moved); Llama
+  licence accepted, `hf auth login` done, fixed date in Llama's prompt
+- [ ] Llama-1B download and fold-0 test
 - [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
 - [ ] Held-out run of the final setting(s)
 - [ ] Write-up
@@ -217,7 +220,12 @@ Updated after every change, so this is the record for the write-up and the oral.
    48.7%): the question becomes whether prompting gets out what that probe found. Second family:
    **Llama-3.2-1B-Instruct** (`--model_name llama-1b-instruct`), the Llama closest in size, so a
    family difference isn't mixed up with a 6× size difference (the course's Llama-3B). Final
-   settings only. It's gated: accept Meta's licence on Hugging Face and `huggingface-cli login`.
+   settings only. It's gated: accept Meta's licence on Hugging Face and `.venv/bin/hf auth login`.
+   - Fixed on the way: Llama 3.2's chat template writes today's date into the system message
+     ("Cutting Knowledge Date: December 2023, Today Date: …"), so the prompt changed from day to
+     day. `generate.py` now passes a fixed `date_string` (the template's fallback, 26 Jul 2024).
+     The knowledge-date line stays: it's part of Llama's own system message. Qwen's template has
+     no date, so its prompts are unchanged.
 2. **Framing.** **A (main):** the model writes the name and `parse_label` reads it; it's the only
    framing where sampling settings mean anything. **C (comparison, `--framing score`):** nothing is
    generated; each of the 18 names is put after "Answer:" and scored by its mean log-probability
