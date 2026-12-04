@@ -67,6 +67,18 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    # strict=True (default): greedy answers only; strict=False: after the sampled retries
    # (saved as ".../0-shot-minimal-retries", so it doesn't overwrite the strict result)
    H.save_result(res)   # only for runs worth keeping
+
+   # several seeds of one setting -> one result per fold for H.compare (item 4)
+   from utils.eval_analysis_utils import average_seeds
+   k2 = average_seeds([predictions_to_result("predictions", "qwen-0.5b-instruct",
+                                             f"few-shot-minimal-k2-s{s}-o{s}") for s in range(3)],
+                    "qwen-0.5b-instruct/few-shot-minimal-k2-seeds")
+   k2["seed_summary"]["balanced_accuracy"]   # {"mean": ..., "sd": ...} across the 3 seeds
+
+   # recency bias: how often the answer is the last example's label, per fold (item 4)
+   import pandas as pd
+   from utils.eval_analysis_utils import recency_rate
+   pd.DataFrame(recency_rate("predictions", "qwen-0.5b-instruct", "few-shot-minimal-k1-s0-o1"))
    ```
 
 ### Snellius setup (once, from a fresh clone)
@@ -203,10 +215,12 @@ Updated after every change, so this is the record for the write-up and the oral.
      one seed decided both the examples and their order, so the two effects were mixed up.
    - Recency bias: small models tend to answer the label of the last example. The `_demos.json`
      files record the order, so we can count how often the prediction equals the last example's
-     label (against 1 in 18) without extra runs.
+     label (against 1 in 18) without extra runs: `recency_rate`, which also gives how often the
+     true label is that label. A model that just likes that class would score high in every
+     order, so the 3 order runs (same examples, a different last label) separate the two.
    - Seeds: report mean ± sd across the 3 seeds; for the Bayesian test, average the seeds within
      each fold and compare across the 5 folds (the folds are the same for every seed, so seeds
-     aren't CV repeats).
+     aren't CV repeats). `average_seeds` does both; the same works for the 3 orders.
    - Fixed on the way: the course's `evaluate_predictions` picks files by substring, so it would
      have read the `_demos.json` files as predictions; it skips them now. It still lumps together
      every k and seed of a few-shot run; `predictions_to_result` (exact names) doesn't.

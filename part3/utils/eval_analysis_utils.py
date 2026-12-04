@@ -165,3 +165,91 @@ def predictions_to_result(pred_dir, model_name, instruction_type, name=None, str
             "strict": strict,
         },
     }
+
+
+METRICS = ["balanced_accuracy", "accuracy", "macro_f1", "parse_failure_rate"]
+
+
+def average_seeds(results, name):
+    """Average results that differ only in their seed (or order seed) into one result.
+
+    The folds are the same for every seed, so seeds aren't CV repeats: each fold's metrics are
+    averaged over the seeds, which gives one score per fold for H.compare (step 1, item 4). E.g.
+    average_seeds([predictions_to_result(d, m, f"few-shot-minimal-k2-s{s}-o{s}") for s in range(3)],
+    "k2").
+
+    seed_summary holds, per metric, the mean and sd over seeds of each seed's mean over the folds:
+    the "mean ± sd across seeds" to report. oof_pred and oof_proba are the first result's, since
+    per-text analyses (family_errors, misclassified) need one actual run.
+    """
+    keys = [(f["repeat"], f["fold"]) for f in results[0]["folds"]]
+    for res in results[1:]:
+        assert [(f["repeat"], f["fold"]) for f in res["folds"]] == keys, "different folds"
+
+    rows = []
+    for i, (r, k) in enumerate(keys):
+        fold_rows = [res["folds"][i] for res in results]
+        rows.append(
+            {
+                "repeat": r,
+                "fold": k,
+                **{m: float(np.mean([f[m] for f in fold_rows])) for m in METRICS},
+                "n_test": fold_rows[0]["n_test"],
+                "n_total": fold_rows[0]["n_total"],
+            }
+        )
+
+    seed_means = {m: [np.mean([f[m] for f in res["folds"]]) for res in results] for m in METRICS}
+    return {
+        "name": name,
+        "model": "llm",
+        "folds": rows,
+        "oof_pred": results[0]["oof_pred"],
+        "oof_proba": results[0]["oof_proba"],
+        "seconds": float("nan"),
+        "runs": 1,
+        "seed_summary": {
+            m: {"mean": float(np.mean(v)), "sd": float(np.std(v, ddof=1)) if len(v) > 1 else 0.0}
+            for m, v in seed_means.items()
+        },
+        "config": {"seeds": [res["name"] for res in results]},
+    }
+
+
+def recency_rate(pred_dir, model_name, run, strict=True):
+    """Recency bias in a few-shot run (step 1, item 4): how often the answer is the label of the
+    last example in the prompt.
+
+    Reads {pred_dir}/{model_name}_{run}_{k}.json and its _demos.json for every fold k that exists.
+    Per fold: recency_rate = share of texts whose prediction equals the last example's label;
+    gold_rate = share whose true label is that label (the rate with no bias, about 1/18). Unreadable
+    answers (-1) never match. A model that simply likes that class would show the same rate
+    whatever the order, so compare the 3 order runs (k=1, seed 0, orders 0/1/2), where the last
+    label changes but the examples don't. strict as in predictions_to_result.
+    """
+    rows = []
+    for k in range(H.N_SPLITS):
+        path = Path(pred_dir) / f"{model_name}_{run}_{k}.json"
+        demos_path = Path(pred_dir) / f"{model_name}_{run}_{k}_demos.json"
+        if not (path.exists() and demos_path.exists()):
+            continue
+        preds = json.loads(path.read_text()).values()
+        last = json.loads(demos_path.read_text())[-1]["label"]
+        pred = np.array(
+            [
+                p.get("greedy_label", p["predicted_label"]) if strict else p["predicted_label"]
+                for p in preds
+            ]
+        )
+        gold = np.array([p["label"] for p in preds])
+        rows.append(
+            {
+                "fold": k,
+                "last_label": last,
+                "recency_rate": float(np.mean(pred == last)),
+                "gold_rate": float(np.mean(gold == last)),
+                "n_test": len(gold),
+            }
+        )
+    assert rows, f"no prediction + demos files for {model_name}_{run} in {pred_dir}"
+    return rows
