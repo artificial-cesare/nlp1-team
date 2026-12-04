@@ -45,10 +45,14 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    ```bash
    mkdir -p part3/logs
    sbatch --array=1-2 part3/generate-step1.sh --fold 0      # quick test on the dev fold
-   squeue -u $USER                                          # wait until it's gone, then:
-   tail part3/logs/step1_*                                  # should end with a date, no traceback
-   sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
+   squeue -u $USER                                          # the test's job id: 1234567_[1-2]
+   bash part3/submit-step1.sh 1234567                       # all 19 runs, once the test succeeded
    ```
+
+   `submit-step1.sh` submits every line of the config list on all 5 folds. With a job id, the
+   sweep waits (`(Dependency)` in `squeue`) until that job finished without errors, and is
+   cancelled if it failed; without one it starts right away. Check a test log with
+   `tail part3/logs/step1_*`: it should end with a date, no traceback.
 
    Each task gets 2 h; raise `#SBATCH --time` if the k = 4 runs (about 11k-token prompts) don't
    finish. Logs go to `part3/logs/step1_{job}_{task}.out`.

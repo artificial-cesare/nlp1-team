@@ -11,7 +11,7 @@
 # Step 1 sweep: array task N runs line N of part3/step1-configs.txt (comments and empty lines
 # skipped). Setup: see part3/README.md, "Snellius setup". Submit from the repo root, after
 # `mkdir -p part3/logs`:
-#   sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
+#   bash part3/submit-step1.sh [job id to wait for]    (all lines; see that script)
 # Anything after the script name is added to every run, e.g. a quick try on the dev fold:
 #   sbatch --array=1-2 part3/generate-step1.sh --fold 0
 
