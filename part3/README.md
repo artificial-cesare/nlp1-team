@@ -35,22 +35,25 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
 
 1. Locally, once: `uv run python part3/utils/shared_setup.py`. The pickles aren't in git, so
    `scp part3/data/*.pkl` to Snellius.
-2. On Snellius, point the `.sh` scripts at your own venv (they still use the TA's paths) and run,
-   e.g. `generate.py --fold 0 --instruction_type few-shot`. **For step 1, use the sweep:**
-   `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on all 5 folds, plus
-   commented-out lines for the final vote and Llama runs), and `part3/generate-step1.sh` is a
-   SLURM job array that runs line N as task N. Set `PROJECT_HOME` and `VENV` at its top, then
-   from the project root:
+2. On Snellius (setup below). The course's `.sh` scripts still use the TA's venv paths. **For
+   step 1, use the sweep:** `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on
+   all 5 folds, plus commented-out lines for the final vote and Llama runs), and
+   `part3/generate-step1.sh` is a SLURM job array that runs line N as task N. It runs from the
+   folder you submit from and uses the repo's `.venv`, so there's nothing to edit. From the repo
+   root:
 
    ```bash
    mkdir -p part3/logs
    sbatch --array=1-2 part3/generate-step1.sh --fold 0      # quick test on the dev fold
+   squeue -u $USER                                          # wait until it's gone, then:
+   tail part3/logs/step1_*                                  # should end with a date, no traceback
    sbatch --array=1-$(grep -cvE '^\s*(#|$)' part3/step1-configs.txt) part3/generate-step1.sh
    ```
 
    Each task gets 2 h; raise `#SBATCH --time` if the k = 4 runs (about 11k-token prompts) don't
    finish. Logs go to `part3/logs/step1_{job}_{task}.out`.
-3. Back locally, after copying the predictions folder back (from a notebook in `part3/`):
+3. Back locally, after copying the predictions back
+   (`scp -r <user>@snellius.surf.nl:<repo>/part3/predictions part3/`), from a notebook in `part3/`:
 
    ```python
    from utils.eval_analysis_utils import predictions_to_result
@@ -61,6 +64,22 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    # (saved as ".../0-shot-minimal-retries", so it doesn't overwrite the strict result)
    H.save_result(res)   # only for runs worth keeping
    ```
+
+### Snellius setup (once, from a fresh clone)
+
+On Snellius, in the repo folder:
+
+```bash
+git checkout kazik-pizza && git pull                  # a fresh clone is on main
+curl -LsSf https://astral.sh/uv/install.sh | sh       # once; then log out and in again
+uv sync                                               # gets Python 3.12 and makes .venv here
+mkdir -p part3/data part3/logs
+.venv/bin/hf download Qwen/Qwen2.5-0.5B-Instruct      # model into ~/.cache, on the login node
+```
+
+The pickles aren't in git. From the Mac, in the repo folder:
+`scp part3/data/*.pkl <user>@snellius.surf.nl:<repo>/part3/data/`. Llama-1B (final runs only) also
+needs Meta's licence accepted on Hugging Face and `.venv/bin/hf auth login`.
 
 ### Running the step-5 (sampling) experiments
 
