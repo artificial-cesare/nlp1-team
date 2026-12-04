@@ -127,10 +127,11 @@ _Answer (Liam; notebook `part2/liam_embed_and_pool.ipynb`). Frozen fastText Comm
 | Adding max pooling to mean + func (logreg) | −1.4 pp | 50 | doesn't help (P(better) = 0.01) |
 | Epochs 20 → 100, tutorial MLP (`embcv`, not centred) | 19.8% → 23.1%; best epoch now 24–65 | 5 | was undertrained, now converged |
 | MLP vs logreg, centred mean | −0.4 pp | 50 | likely equal, P(ROPE) = 0.68 |
-| MLP (nested-tuned) vs logreg, centred mean + func | +0.6 pp (43.6% vs 43.0%) | 50 | likely equal, P(ROPE) = 0.65 |
+| MLP vs logreg, centred mean + func | +0.6 pp | 50 | likely equal, P(ROPE) = 0.69 |
 | Tuned MLP / ResMLP vs logreg, centred mean | +0.7 / −1.4 pp | 5 | undecided |
 
 - Upward embedding sizes can't be tested: the cased releases are 300d only.
+- The +0.6 pp MLP row uses a setting picked after seeing 5 test folds, so it is slightly optimistic; a nested-tuning run replaces it.
 - The tutorial MLP pipeline (`embcv`) trails the harness MLP on the same raw vectors (23.1% vs 27.4%, 5 folds, not tested): the harness standardises inputs and refits on the full training fold.
 
 **Best embed-and-pool system:** mean of all tokens + mean of function words/punctuation, prompt-centred, logistic regression: **43.0%** (50 folds).
