@@ -205,7 +205,9 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
 - [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
 - [x] Snellius venv rebuilt in `~/nlp1-team` (it broke when the repo folder was moved); Llama
   licence accepted, `hf auth login` done, fixed date in Llama's prompt
-- [ ] Llama-1B download and fold-0 test
+- [x] Llama-1B downloaded on Snellius (`--exclude "original/*"`, the Meta-format copy isn't needed)
+- [ ] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
+  with `--model_name llama-1b-instruct`)
 - [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
 - [ ] Held-out run of the final setting(s)
 - [ ] Write-up
