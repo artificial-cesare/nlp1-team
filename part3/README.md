@@ -232,7 +232,118 @@ Each takes minutes (the vote about 10× a greedy run), well within the 2 h limit
 - [x] Score item 5 (vote, with the average single sample) and Llama vs Qwen in
   `step1_scoring.ipynb`; results in the log (items 7 and 8)
 - [x] Score the held-out runs (`step1_scoring.ipynb`); results in the log (item 9)
-- [ ] Write-up
+- [x] Write-up (draft below, "Step 1: write-up")
+
+## Step 1: write-up
+
+### The question
+
+Can a small chat model tell which of our 18 LLMs wrote a text, just by being asked? No training:
+we show it the text and the list of names, and it answers with a name. Guessing at random gets
+1 in 18 right, **5.56%**. Part 1 gives the yardstick from the other side: a simple linear
+classifier on the hidden states of a similar small model (Qwen3-0.6B) reached **48.7%**. So the
+style information is inside such a model. The question is whether asking it for the name gets
+that information out.
+
+### What we did
+
+- **Models.** Qwen2.5-0.5B-Instruct as the main model (cheap enough to try many prompts, and the
+  base model for step 2), and Llama-3.2-1B-Instruct as a second family of similar size.
+- **The prompt.** The system message lists the 18 names and says "respond with the exact name of
+  the model that wrote the text, and nothing else"; the user message is the text. Two ways to get
+  the answer:
+  - **A, let it write:** the model writes a name, and we read it off. If it writes something
+    else, the answer counts as wrong.
+  - **C, let it score:** nothing is written. We ask the model how likely each of the 18 names is
+    as the answer and take the most likely one, like a multiple-choice test answered by
+    probability. This always gives a valid name, so it shows whether the model "knows" more than
+    it manages to write.
+- **What we varied**, one thing at a time:
+  - **Instruction:** plain (`minimal`); with an expert role and a hint that style, not topic, is
+    what matters (`expert`); with the style cues from our part-1 data analysis, such as curly vs.
+    straight quotes and spaced em dashes (`cues`).
+  - **Examples (few-shot):** 1, 2 or 4 example texts per model in the prompt, each with its
+    answer, with 3 random draws of examples; the same examples in 3 orders; and whether the model
+    just repeats the label of the last example it saw (recency bias).
+  - **Decoding:** always take the most likely word (greedy), take one random draw, or draw 10
+    answers and take the majority vote.
+  - **Model family:** Llama-1B against Qwen-0.5B, on the final setting.
+- **How we judged it.** As in parts 1 and 2: 5-fold cross-validation (texts answering the same
+  writing prompt stay in one fold), balanced accuracy, and a Bayesian test that asks whether two
+  settings differ by more than 1 percentage point. The chosen setting was then run once on the
+  held-out split (540 texts), which nothing was tuned on.
+
+### What came out
+
+**Everything is at chance.** Apart from 4 examples per model (3.68%, explained below), every
+setting scores between 4.6% and 6.3%, against 5.56% for random guessing:
+
+| | balanced accuracy (CV) |
+|---|---|
+| Qwen, plain instruction, greedy (the final setting) | 5.96% |
+| … with the expert role / the style cues | 5.67% / 5.60% |
+| … scored instead of written (C) | 6.20% |
+| … with 1 / 2 / 4 examples per model | 5.64% / 5.53% / 3.68% |
+| … majority vote of 10 samples / one sample | 6.24% / 5.70% |
+| Llama-1B, written / scored | 5.10% / 5.37% |
+| **Held-out**, Qwen final setting | **4.63%** |
+
+All differences are under 1 point except k = 4's drop. That's smaller than the luck of a random
+guesser, whose score moves by about ±1 point from one set of ~500 texts to the next.
+
+### Why: the model doesn't read the text
+
+The model gives (nearly) the same answer whatever the text, like a student who doesn't know the
+material and circles the same option on every question. Qwen answers `claude-fable-5` 70% of the
+time and `claude-opus-4-6` 28%. Those are the first two names in the list. Llama answers
+`claude-sonnet-5` 80% of the time (96% when scoring).
+
+A constant answer is right exactly when the text happens to be from that model, 1 time in 18. So
+it scores 5.56% on every fold, and nothing we change in the prompt can move it. That is why all
+the comparisons tie.
+
+Where the favourite comes from: partly the place in the list, partly the name itself. When the
+names are shuffled (a question-4 run), `claude-fable-5` drops to 16th place and disappears from
+the answers. But the new first name gets only 3%. Instead `claude-sonnet-5`, now 4th, takes 87%:
+both models seem drawn to the most familiar-sounding name near the top.
+
+### What each experiment adds
+
+- **Instruction.** Describing the task or giving the style cues changes nothing. The cues even
+  make the format worse (6.3% unreadable answers against 1.1%): a longer instruction is harder
+  for a 0.5B model to follow. A hint like "GPT models use curly quotes" only helps a model that
+  checks the text for curly quotes, and this one doesn't look.
+- **Scoring vs. writing (C vs. A).** They tie, and C prefers the same names. So the model isn't
+  failing to *say* an answer it knows: its probabilities don't depend on the text either.
+- **Examples.** 1 or 2 per model don't help, and 4 hurt. The 4-example prompt is about 11,000
+  tokens long, and the model loses track of what it should answer: 36% of its answers are
+  unreadable. On the readable ones it is still at chance. Seeing a handful of texts per model is
+  far too little to pick up differences that part 1's classifiers learned from about 2,000 texts.
+- **Order and recency bias.** The order of the examples changes nothing measurable. The model
+  also doesn't copy the last example's label. When `claude-sonnet-5` comes last it's predicted
+  34% of the time, but in another order, where it isn't last, 71%. That's a liking for the name,
+  not for the position.
+- **Voting.** Ten random answers from the model mostly say its favourite name, so their majority
+  vote says it too. The vote only cleans up the format (almost no unreadable answers). The order
+  is the textbook one (one sample < greedy < vote), but the gaps are under 1 point.
+- **Llama.** A second family, twice the size, does no better, with a different favourite. The
+  favourite comes from the model, not from the texts.
+- **Held-out.** The final setting gets 4.63%, chance again. Every number moves by at most
+  1.4 points from cross-validation, so the CV folds didn't flatter anything.
+
+### Take-away
+
+Prompting gets nothing out of these models, with any instruction, number of examples, decoding
+or model family we tried. Yet part 1 showed the style information is in a small model's hidden
+states. The model has no way to connect what it notices in a text to these names. Its
+pre-training never linked "spaced em dashes" to `claude-opus-4-6` (the names mean nothing to it),
+and a few examples in the prompt can't teach that link. That link has to be trained, which is
+what step 2 does: LoRA fine-tuning on the same base model.
+
+**Caveats.** Only small models (0.5B and 1B); larger models might follow the instruction and use
+the cues. One sampling temperature (0.7). The `cues` CV scores are slightly optimistic, since the
+cues came from analysing the whole training split. The last example's label depends only on the
+order seed, so the three seeds always tested the same three last labels.
 
 ## Step 1 (0-shot / few-shot prompting): decisions so far
 
