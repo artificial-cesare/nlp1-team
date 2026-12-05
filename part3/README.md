@@ -37,7 +37,7 @@ same folds and metric as parts 1 and 2. Steps 1–4 build on this.
    `scp part3/data/*.pkl` to Snellius.
 2. On Snellius (setup below). The course's `.sh` scripts still use the TA's venv paths. **For
    step 1, use the sweep:** `part3/step1-configs.txt` has one run per line (items 3–4, 19 runs on
-   all 5 folds, plus commented-out lines for the final vote and Llama runs), and
+   all 5 folds, then lines 20–22 for the final vote and Llama runs), and
    `part3/generate-step1.sh` is a SLURM job array that runs line N as task N. It runs from the
    folder you submit from and uses the repo's `.venv`, so there's nothing to edit. From the repo
    root:
@@ -177,6 +177,23 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
 # llm_scores + per-text predictions, like H.final_test in parts 1 and 2
 ```
 
+### The final runs (step 1)
+
+The final setting is 0-shot `minimal` (log item 6). Config line 1 is its greedy run (framing A),
+line 4 the same with framing C, and lines 20–22 the vote and Llama-1B (framing A and C). The CV
+runs of lines 1 and 4 are in, and so is line 1's held-out run (`predictions/heldout/`). On
+Snellius, from the repo root, after `git pull`:
+
+```bash
+sbatch --array=20-22 part3/generate-step1.sh                 # CV, all 5 folds
+sbatch --array=4,20-22 part3/generate-step1.sh \
+  --input_path part3/data/heldout_set.pkl --output_path part3/predictions/heldout
+```
+
+Both can go at once: the setting is fixed, so the held-out runs don't wait for the CV results.
+Each takes minutes (the vote about 10× a greedy run), well within the 2 h limit. Don't use
+`submit-step1.sh` for these: it reruns lines 1–19.
+
 ## Things to know
 
 - **Dev set is fold 0** (431 texts). Try settings there, then run only the chosen ones on all
@@ -209,9 +226,9 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
 - [x] Llama-1B downloaded on Snellius (`--exclude "original/*"`, the Meta-format copy isn't needed)
 - [x] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
   with `--model_name llama-1b-instruct`); at chance too (23 and 25 of 431 correct)
-- [ ] Final runs: vote (item 5) and Llama-1B (item 1) with 0-shot `minimal`; fill in `FINAL` in
-  `step1-configs.txt`
-- [ ] Held-out run of the final setting(s)
+- [x] Final-run lines 20–22 in `step1-configs.txt` (0-shot `minimal`: vote, Llama A and C)
+- [ ] Final runs on CV: lines 20–22 (`sbatch --array=20-22`, see "The final runs")
+- [ ] Held-out runs: line 1 done (`predictions/heldout/`); lines 4 and 20–22 to do
 - [ ] Write-up
 
 ## Step 1 (0-shot / few-shot prompting): decisions so far
