@@ -199,16 +199,18 @@ heldout_scores("predictions/heldout", "qwen-0.5b-instruct", "0-shot-minimal")
   `recency_rate`, `heldout_scores`
 - [x] Snellius setup and sweep scripts (`generate-step1.sh`, `submit-step1.sh`,
   `step1-configs.txt`)
-- [ ] Runs, items 3–4: fold-0 test (job 30151934), then the 19-run sweep (job 30151935, waits
-  for the test)
+- [x] Runs, items 3–4: fold-0 test (job 30151934), then the 19-run sweep (job 30151935); all
+  tasks completed
 - [x] Scoring notebook for items 3–4 (`step1_scoring.ipynb`)
-- [ ] Score items 3–4, pick the final instruction and k, and add the results to the log
+- [x] Score items 3–4, pick the final instruction and k, and add the results to the log (item 6:
+  everything at chance; final setting 0-shot `minimal`)
 - [x] Snellius venv rebuilt in `~/nlp1-team` (it broke when the repo folder was moved); Llama
   licence accepted, `hf auth login` done, fixed date in Llama's prompt
 - [x] Llama-1B downloaded on Snellius (`--exclude "original/*"`, the Meta-format copy isn't needed)
-- [ ] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
-  with `--model_name llama-1b-instruct`)
-- [ ] Final runs: vote (item 5) and Llama-1B (item 1); fill in `FINAL` in `step1-configs.txt`
+- [x] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
+  with `--model_name llama-1b-instruct`); at chance too (23 and 25 of 431 correct)
+- [ ] Final runs: vote (item 5) and Llama-1B (item 1) with 0-shot `minimal`; fill in `FINAL` in
+  `step1-configs.txt`
 - [ ] Held-out run of the final setting(s)
 - [ ] Write-up
 
@@ -294,3 +296,39 @@ Updated after every change, so this is the record for the write-up and the oral.
    - T = 0.7 rather than 1.0: draws close to the model's own probabilities but with less of the
      unlikely tail, the usual setting for self-consistency. Only one temperature is run (no
      sweep, see above).
+6. **Results of items 3–4 and the final setting** (details in `step1_scoring.ipynb`).
+   - Every Qwen-0.5B run is at chance (1/18 = 5.56%). The best, 0-shot `minimal` with framing C,
+     gets 6.20% ± 0.59; all runs lie within 1 pp of each other, less than the fold-to-fold noise
+     of a random guesser (about ±1.1 pp on 432 texts). No instruction, framing or number of
+     examples beats another (most of each posterior inside the ±1 pp ROPE).
+   - Why: the model gives almost the same answer to every text. 0-shot `minimal` answers
+     `claude-fable-5` 70% and `claude-opus-4-6` 28% of the time, the first two names in the
+     instruction's list. Framing C ranks the same two first (79% and 19%), so the model doesn't
+     "know" the answer and fail to say it. With examples, the favourites shift to
+     `claude-opus-4-6` and `claude-sonnet-5`, still independent of the text.
+   - k = 4 is worse (3.68%), but only because 36% of its answers are unreadable: on ~11k-token
+     prompts the 0.5B model stops following the format. `cues` also hurts the format a little
+     (6.3% unreadable at 0-shot against 1.1% for `minimal`).
+   - Order and recency: no measurable order effect, and no recency bias. The high "recency"
+     rates come from a preference for `claude-sonnet-5`, which is also predicted 71% of the time
+     when it isn't the last example. Caveat: the last example's class depends only on
+     `--order_seed` (same class for k = 1, 2, 4), so the seeds test the same 3 last labels.
+   - **Final setting: 0-shot, `minimal`.** Nothing beats it, it's the plain baseline, it has few
+     unreadable answers, and it's the cheapest. Examples only add cost (and at k = 4, unreadable
+     answers).
+   - **Next, and why.** Three runs on the final setting, all 5 folds, then the held-out run:
+     - *Vote (item 5).* It tests whether sampling finds answers greedy decoding misses.
+       Expected: chance, since samples at T = 0.7 from a model that is 70% sure of
+       `claude-fable-5` mostly say `claude-fable-5`. Cheap at 0-shot, and the write-up needs the
+       comparison of greedy, single sample, vote and framing C.
+     - *Llama-1B, framing A and C (item 1).* It tests whether another model family does better.
+       Its fold-0 test is also at chance (23/431; it answers `claude-sonnet-5` 83% of the time),
+       but 5 folds are needed for the Bayesian test against Qwen. Minutes per run.
+     - *Held-out run.* It gives the final number on the clean split (the CV folds were also used
+       to pick the setting), comparable with parts 1 and 2.
+   - **For the write-up:** prompting gets nothing out of these models, while part 1's linear
+     probe on Qwen3-0.6B hidden states reached 48.7%. The information is in the model's
+     representations, but the model can't turn it into a name. That motivates step 2: LoRA
+     fine-tuning trains the model to do exactly that.
+   - Considered, not run: shuffling the name list in the instruction per text, to show that the
+     70% `claude-fable-5` comes from list position. It wouldn't lift accuracy above chance.
