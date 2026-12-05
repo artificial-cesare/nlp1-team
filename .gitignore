@@ -23,3 +23,6 @@ KAZ*.md
 # Course tutorial: everyone runs it locally, don't track outputs
 part1/tutorial.ipynb
 part1/results/
+
+part3/logs
+part3/predictions
