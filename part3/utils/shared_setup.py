@@ -7,6 +7,17 @@ Writes, in the layout the course scripts (generate.py, fine_tuning.py) expect:
   the same folds the part-1 and part-2 results were scored on.
 - part3/data/heldout_set.pkl: one "fold" with the whole train split as training and the held-out
   split as validation, for the single final evaluation.
+- part3/data/ood_set.pkl: one "fold" with the whole train split as training (few-shot examples come
+  from there) and an out-of-distribution set as validation: OOD_PROMPTS complete prompt blocks
+  (18 passages each) from the `new` split of prvsiyan's extended Name That LLM dataset (Kaggle,
+  CC BY 4.0), sampled stratified by domain. Same 18 labels, length (~100 words) and domain/task mix
+  as ours, but new topics, a different prompt template and a later generation run (different
+  typography for several models). Needs the dataset unzipped in data/extended-name-that-llm/.
+  Also writes part3/data/ood_set.csv (for the part-1/2 baselines) and shared/ood_ids.json (the
+  chosen passage ids, tracked in git, so everyone has the same set).
+- part3/data/heldout_swap_quotes_set.pkl, heldout_remove_em_dashes_set.pkl: the held-out set
+  under two adversarial attacks (question 4). The DIPPER attack set is made on Snellius
+  (utils/dipper.py).
 
 Each fold: {"training": [(text, label)], "validation": [(text, label)], "training_ids": [...],
 "validation_ids": [...]}. label = position in task.LABELS (= shared D.classes); *_ids are passage ids.
@@ -22,9 +33,15 @@ Notes:
     needs the 5-fold runs.
 """
 
+import json
 import pickle
+import re
 import sys
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -35,6 +52,9 @@ from shared.data import load_data  # noqa: E402
 from shared.eval_harness import load_folds  # noqa: E402
 
 OUT_DIR = ROOT / "part3" / "data"
+OOD_SOURCE = ROOT / "data" / "extended-name-that-llm" / "passages_clean.csv"
+OOD_PROMPTS = 50  # complete blocks of 18 -> 900 texts
+OOD_SEED = 0
 
 
 def make_fold(train_df, train_y, val_df, val_y):
@@ -79,10 +99,84 @@ def build_heldout_pickle(D):
         pickle.dump([sets], f)
 
 
+def swap_quotes(text):
+    """Adversarial attack: curly quotes become straight and straight ones curly."""
+    text = text.translate({0x2018: 0, 0x2019: 0, ord("'"): "’"}).replace("\0", "'")
+    if "“" in text or "”" in text:
+        return text.replace("“", '"').replace("”", '"')
+    parts = text.split('"')  # straight double quotes alternate opening/closing
+    return "".join(p + "“”"[i % 2] for i, p in enumerate(parts[:-1])) + parts[-1]
+
+
+def remove_em_dashes(text):
+    """Adversarial attack: every em dash, spaced or not, becomes a comma."""
+    return re.sub(r"\s*—\s*", ", ", text)
+
+
+def build_attack_pickle(attack):
+    """heldout_{name}_set.pkl: the held-out set with the attack applied to the validation texts
+    (training texts unchanged, so few-shot examples are the same as in the clean run)."""
+    with open(OUT_DIR / "heldout_set.pkl", "rb") as f:
+        fold = dict(pickle.load(f)[0][0])
+    clean = fold["validation"]
+    fold["validation"] = [(attack(t), y) for t, y in clean]
+    with open(OUT_DIR / f"heldout_{attack.__name__}_set.pkl", "wb") as f:
+        pickle.dump([{0: fold}], f)
+    changed = np.mean([a[0] != b[0] for a, b in zip(fold["validation"], clean)])
+    print(f"heldout_{attack.__name__}: {changed:.0%} of {len(clean)} texts changed")
+
+
+def build_ood_pickle(D):
+    """OOD_PROMPTS complete blocks from the extended dataset's `new` split, stratified by domain."""
+    df = pd.read_csv(OOD_SOURCE)
+    df = df[df["split"] == "new"]
+    assert set(df["model"]) == set(LABELS), "extended dataset labels differ from ours"
+    assert not df.duplicated(["prompt_id", "model"]).any()
+    complete = df.groupby("prompt_id")["model"].nunique().loc[lambda s: s == len(LABELS)].index
+    df = df[df["prompt_id"].isin(complete)]
+
+    prompts = df.drop_duplicates("prompt_id")[["prompt_id", "domain"]]
+    chosen, _ = train_test_split(
+        prompts, train_size=OOD_PROMPTS, stratify=prompts["domain"], random_state=OOD_SEED
+    )
+    ood = (
+        df[df["prompt_id"].isin(chosen["prompt_id"])]
+        .sort_values(["prompt_id", "model"])
+        .reset_index(drop=True)
+    )
+    ood["label"] = ood["model"].map(LABELS.index)
+
+    # No text may also be in our data (the dataset's own 8-gram filter says so; check anyway)
+    assert not ood["text"].isin(set(D.train["text"]) | set(D.test["text"])).any()
+
+    sets = {
+        0: {
+            "training": list(zip(D.train["text"], D.y.tolist())),
+            "validation": list(zip(ood["text"], ood["label"].tolist())),
+            "training_ids": D.train["id"].tolist(),
+            "validation_ids": ood["id"].tolist(),
+        }
+    }
+    with open(OUT_DIR / "ood_set.pkl", "wb") as f:
+        pickle.dump([sets], f)
+    ood[["id", "prompt_id", "model", "label", "domain", "task_type", "n_words", "text"]].to_csv(
+        OUT_DIR / "ood_set.csv", index=False
+    )
+    with open(ROOT / "shared" / "ood_ids.json", "w") as f:
+        json.dump(ood["id"].tolist(), f, indent=1)
+    print(
+        f"ood: training {len(D.train)}, validation {len(ood)} ({ood['prompt_id'].nunique()} "
+        f"prompts; {chosen['domain'].value_counts().to_dict()})"
+    )
+
+
 if __name__ == "__main__":
     D = load_data()
     assert LABELS == D.classes, "task.LABELS must be in shared label order"
     OUT_DIR.mkdir(exist_ok=True)
     build_cv_pickle(D)
     build_heldout_pickle(D)
+    build_ood_pickle(D)
+    build_attack_pickle(swap_quotes)
+    build_attack_pickle(remove_em_dashes)
     print(f"written to {OUT_DIR}")

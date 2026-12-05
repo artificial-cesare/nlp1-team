@@ -204,9 +204,21 @@ Each takes minutes (the vote about 10× a greedy run), well within the 2 h limit
 - **Output file names include every setting** (instruction type and variant, k, both seeds,
   framing), so runs in the same folder don't overwrite each other. The held-out run still needs
   its own `--output_path`: its single fold is also called 0.
-- Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), there's no
-  OOD pickle, and few-shot on paraphrases has a fold-key bug (string vs. int). All of these belong
-  to steps 2 and 4.
+- **OOD set** (`part3/data/ood_set.pkl`, built by `shared_setup.py`): 900 texts, 50 complete
+  prompt blocks (18 models each) sampled by domain from the `new` split of
+  [prvsiyan's extended Name That LLM dataset](https://www.kaggle.com/datasets/prvsiyan/prvsiyans-extended-name-that-llm-dataset)
+  (CC BY 4.0; unzip it into `data/extended-name-that-llm/`). Same labels, length (~100 words) and
+  domain/task mix as ours, but new topics, a different prompt template (style modifiers, dictated
+  openings, second person) and a later generation run, which shifts several models' typography
+  (e.g. Gemini now uses em dashes, GLM spaced ones, Kimi straight apostrophes). Training side = all of train, as in the held-out pickle. `ood_set.csv` has the same
+  texts for the part-1/2 baselines; the ids are in `shared/ood_ids.json`. Labels rest on the
+  uploader's provenance checks. Test only: never train or tune on it.
+- **Question 4** (`question4_ood.ipynb`): OOD, paraphrased instructions (`minimal-p1..4`, from
+  `instruction_paraphrases.json`), attacks on the held-out texts (`heldout_swap_quotes`,
+  `heldout_remove_em_dashes`, and `heldout_dipper` from `sbatch part3/dipper.sh --mode content`)
+  and a shuffled name order (`minimal-shuffled`). The notebook has the Snellius commands.
+- Not done yet: `fine_tuning.py` still has the news prompt (import from `task.py`), and few-shot
+  on paraphrases has a fold-key bug (string vs. int). Both belong to steps 2 and 4.
 
 ## Step 1 (0-shot / few-shot prompting): status
 
