@@ -31,9 +31,9 @@
 --instruction_type few-shot --num_examples_per_class 1 --seed 0 --order_seed 1
 --instruction_type few-shot --num_examples_per_class 1 --seed 0 --order_seed 2
 
-# After items 3-4 are in: the final setting with the vote (item 5) and with Llama-1B (item 1).
-# Uncomment and fill in the final instruction (and few-shot args if few-shot wins), then submit
-# only these lines: they become lines 20-22, so `sbatch --array=20-22 part3/generate-step1.sh`.
-# --instruction_variant FINAL --num_samples 10 --temperature 0.7
-# --instruction_variant FINAL --model_name llama-1b-instruct
-# --instruction_variant FINAL --model_name llama-1b-instruct --framing score
+# Final runs: the setting chosen in items 3-4 (0-shot, minimal; README item 6) with the vote
+# (item 5) and with Llama-1B, framing A and C (item 1). These are lines 20-22: submit them on
+# their own with `sbatch --array=20-22 part3/generate-step1.sh` (submit-step1.sh would rerun 1-19).
+--instruction_variant minimal --num_samples 10 --temperature 0.7
+--instruction_variant minimal --model_name llama-1b-instruct
+--instruction_variant minimal --model_name llama-1b-instruct --framing score
