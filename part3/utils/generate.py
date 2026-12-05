@@ -8,9 +8,27 @@ from collections.abc import Mapping
 
 import torch
 from peft import PeftModel
-from task import INSTRUCTIONS, LABELS, parse_label
+from task import CHAT_DATE, INSTRUCTIONS, LABELS, chat, parse_label
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
+
+MODEL_IDS = {
+    "qwen-0.5b-instruct": "Qwen/Qwen2.5-0.5B-Instruct",
+    "llama-1b-instruct": "meta-llama/Llama-3.2-1B-Instruct",  # second family, closest in size
+    "llama-3b-instruct": "meta-llama/Llama-3.2-3B-Instruct",
+}
+
+
+def is_fine_tuned(model_name: str) -> bool:
+    """A fine-tuned model is named {base}-ft[-tag], e.g. qwen-0.5b-instruct-ft-lora-r8-s0."""
+    return "-ft" in model_name
+
+
+def base_model_name(model_name: str) -> str:
+    base = model_name.split("-ft")[0]
+    if base not in MODEL_IDS:
+        raise ValueError(f"Model {model_name} not found (base must be one of {list(MODEL_IDS)})")
+    return base
 
 
 class Generation:
@@ -36,18 +54,9 @@ class Generation:
         if use_bf16 and torch.cuda.is_available():
             kwargs["torch_dtype"] = torch.bfloat16
 
-        if model_name == "llama-3b-instruct":
-            mid = "meta-llama/Llama-3.2-3B-Instruct"
-        elif model_name == "llama-1b-instruct":  # second family, closest in size to Qwen-0.5B
-            mid = "meta-llama/Llama-3.2-1B-Instruct"
-        elif model_name == "qwen-0.5b-instruct":
-            mid = "Qwen/Qwen2.5-0.5B-Instruct"
-        elif model_name == "qwen-0.5b-instruct-ft-lora":
-            mid = "Qwen/Qwen2.5-0.5B-Instruct"
-        else:
-            raise ValueError(f"Model {model_name} not found")
+        mid = MODEL_IDS[base_model_name(model_name)]
 
-        if "ft-lora" in model_name:
+        if is_fine_tuned(model_name):
             adapter_path = self.adapter_path
             base_model = AutoModelForCausalLM.from_pretrained(mid, **kwargs)
             model = PeftModel.from_pretrained(base_model, adapter_path)
@@ -65,15 +74,9 @@ class Generation:
         return tokenizer, model
 
     def _prompt_ids(self, question: str, instruction: str) -> list:
-        messages = [
-            {"role": "system", "content": instruction},
-            {"role": "user", "content": f"Input: {question}\nAnswer:"},
-        ]
-        # Llama 3.2's template writes today's date into the system message, so the prompt would
-        # change from day to day; a fixed date (the template's own fallback) keeps runs
-        # reproducible. Qwen's template has no date and ignores it.
         t = self.tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=True, date_string="26 Jul 2024"
+            chat(question, instruction), add_generation_prompt=True, tokenize=True,
+            date_string=CHAT_DATE,
         )
         if isinstance(t, torch.Tensor):
             t = t.tolist()
@@ -239,12 +242,7 @@ if __name__ == "__main__":
         "--model_name",
         type=str,
         default="qwen-0.5b-instruct",
-        choices=[
-            "qwen-0.5b-instruct",
-            "llama-1b-instruct",
-            "llama-3b-instruct",
-            "qwen-0.5b-instruct-ft-lora",
-        ],
+        help=f"one of {list(MODEL_IDS)}, or {{base}}-ft[-tag] with --adapter_path for a fine-tuned one",
     )
     args.add_argument(
         "--input_path", type=str, default="/home/eilia/nlp1/part3/data/cross_validation_sets.pkl"
@@ -279,7 +277,7 @@ if __name__ == "__main__":
     with open(args.input_path, "rb") as f:
         sets = pickle.load(f)
 
-    original_model_name = args.model_name.split("-ft")[0]
+    original_model_name = base_model_name(args.model_name)
 
     instruction = INSTRUCTIONS[args.instruction_variant]
     if args.instruction_type == "few-shot":
@@ -442,12 +440,12 @@ if __name__ == "__main__":
     predictions = {}
 
     def resolve_adapter_path(fold):
-        # Base models ignore adapters; only FT LoRA needs a fold-specific path.
-        if "ft-lora" not in args.model_name:
+        # Base models ignore adapters; a fine-tuned model needs its fold's adapter.
+        if not is_fine_tuned(args.model_name):
             return None
         if args.adapter_path is None:
-            raise ValueError("--adapter_path is required when using a fine-tuned LoRA model")
-        return f"{args.adapter_path}/{original_model_name}-fold-{fold}/lora-adapter"
+            raise ValueError("--adapter_path is required when using a fine-tuned model")
+        return f"{args.adapter_path}/{original_model_name}-fold-{fold}/adapter"
 
     def free_generation(gen):
         # Drop model/tokenizer refs so the next fold can load without OOM.
@@ -482,8 +480,8 @@ if __name__ == "__main__":
             # pickle layout: [ {fold: {"training": ..., "validation": ...}, ...} ]
             gen = None
             for fold, data in tqdm(sets[0].items()):
-                # FT LoRA: one adapter per fold. Base model: load once and reuse.
-                if gen is None or "ft-lora" in args.model_name:
+                # Fine-tuned: one adapter per fold. Base model: load once and reuse.
+                if gen is None or is_fine_tuned(args.model_name):
                     free_generation(gen)
                     gen = Generation(
                         args.model_name,

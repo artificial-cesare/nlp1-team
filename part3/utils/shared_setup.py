@@ -1,12 +1,16 @@
 """Build the part-3 data pickles from the shared folds (run once, locally, where data/ exists).
 
-    uv run python part3/utils/shared_setup.py
+    uv run python part3/utils/shared_setup.py              # every set
+    uv run python part3/utils/shared_setup.py inner        # only the named ones (see BUILDERS)
 
 Writes, in the layout the course scripts (generate.py, fine_tuning.py) expect:
 - part3/data/cross_validation_sets.pkl: repeat 0 of shared/folds.json (5 folds grouped by prompt),
   the same folds the part-1 and part-2 results were scored on.
 - part3/data/heldout_set.pkl: one "fold" with the whole train split as training and the held-out
   split as validation, for the single final evaluation.
+- part3/data/inner_set.pkl: one "fold" for tuning fine-tuning settings (question 2): CV fold 0's
+  training part split by prompt, 80% training and 20% validation (eval_harness.inner_split, as in
+  the nested CV of parts 1 and 2). No CV validation text is used to choose settings.
 - part3/data/ood_set.pkl: one "fold" with the whole train split as training (few-shot examples come
   from there) and an out-of-distribution set as validation: OOD_PROMPTS complete prompt blocks
   (18 passages each) from the `new` split of prvsiyan's extended Name That LLM dataset (Kaggle,
@@ -49,7 +53,7 @@ sys.path.insert(0, str(ROOT))
 from task import LABELS  # noqa: E402
 
 from shared.data import load_data  # noqa: E402
-from shared.eval_harness import load_folds  # noqa: E402
+from shared.eval_harness import inner_split, load_folds  # noqa: E402
 
 OUT_DIR = ROOT / "part3" / "data"
 OOD_SOURCE = ROOT / "data" / "extended-name-that-llm" / "passages_clean.csv"
@@ -89,6 +93,18 @@ def build_cv_pickle(D):
     assert sorted(val_ids) == sorted(D.train["id"])
 
     with open(OUT_DIR / "cross_validation_sets.pkl", "wb") as f:
+        pickle.dump([sets], f)
+
+
+def build_inner_pickle(D):
+    _, _, tr, _ = next(iter(load_folds(D.train["id"].tolist(), repeats=1)))  # fold 0's training part
+    tr_in, va_in = inner_split(np.asarray(tr), D.groups)
+    sets = {0: make_fold(D.train.iloc[tr_in], D.y[tr_in], D.train.iloc[va_in], D.y[va_in])}
+    print(
+        f"inner: training {len(tr_in)} ({D.train['prompt_id'].iloc[tr_in].nunique()} prompts), "
+        f"validation {len(va_in)} ({D.train['prompt_id'].iloc[va_in].nunique()} prompts)"
+    )
+    with open(OUT_DIR / "inner_set.pkl", "wb") as f:
         pickle.dump([sets], f)
 
 
@@ -174,9 +190,13 @@ if __name__ == "__main__":
     D = load_data()
     assert LABELS == D.classes, "task.LABELS must be in shared label order"
     OUT_DIR.mkdir(exist_ok=True)
-    build_cv_pickle(D)
-    build_heldout_pickle(D)
-    build_ood_pickle(D)
-    build_attack_pickle(swap_quotes)
-    build_attack_pickle(remove_em_dashes)
+    BUILDERS = {
+        "cv": build_cv_pickle,
+        "heldout": build_heldout_pickle,
+        "inner": build_inner_pickle,
+        "ood": build_ood_pickle,
+        "attacks": lambda D: [build_attack_pickle(a) for a in (swap_quotes, remove_em_dashes)],
+    }
+    for name in sys.argv[1:] or BUILDERS:
+        BUILDERS[name](D)
     print(f"written to {OUT_DIR}")
