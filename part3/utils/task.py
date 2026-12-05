@@ -3,6 +3,10 @@
 Plain Python with no dependencies, so generate.py can import it on Snellius without the data.
 """
 
+import json
+import random
+from pathlib import Path
+
 # The 18 classes in shared.data.load_data().classes order (sorted): label id = position.
 LABELS = [
     "claude-fable-5",
@@ -28,7 +32,8 @@ LABELS = [
 # Instruction variants (system message). Each differs from "minimal" in one way only; all share the
 # same name list and answer line. Step 1, item 3 compares them (generate.py --instruction_variant).
 NAMES = "\n".join(f"- {name}" for name in LABELS)
-HEAD = "You are given a short text written by one of these language models:\n" + NAMES
+INTRO = "You are given a short text written by one of these language models:"
+HEAD = INTRO + "\n" + NAMES
 ANSWER = "Respond with the exact name of the model that wrote the text, and nothing else."
 
 # expert: adds a role and what the task is about
@@ -54,6 +59,20 @@ INSTRUCTIONS = {
     "expert": EXPERT + "\n\n" + HEAD + "\n" + ANSWER,
     "cues": HEAD + "\n\n" + CUES + "\n\n" + ANSWER,
 }
+
+# Question 4 stress test: the same names in another order (seed 0)
+SHUFFLED = random.Random(0).sample(LABELS, len(LABELS))
+INSTRUCTIONS["minimal-shuffled"] = (
+    INTRO + "\n" + "\n".join(f"- {name}" for name in SHUFFLED) + "\n" + ANSWER
+)
+
+# Question 4: DIPPER paraphrases of INTRO and ANSWER (names unchanged), made by
+# utils/dipper.py --mode instruction. Only there once that job has run.
+PARAPHRASES = Path(__file__).resolve().parents[1] / "instruction_paraphrases.json"
+if PARAPHRASES.exists():
+    for i, (intro, answer) in enumerate(json.loads(PARAPHRASES.read_text(encoding="utf-8")), 1):
+        INSTRUCTIONS[f"minimal-p{i}"] = intro + "\n" + NAMES + "\n" + answer
+
 INSTRUCTION = INSTRUCTIONS["minimal"]  # the first version, kept for compatibility
 
 

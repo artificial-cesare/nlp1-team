@@ -1,0 +1,18 @@
+[
+ [
+  "You are given a short text written by one of these linguistic models:",
+  "The answer was to give the exact name of the model who had written the text, and no more."
+ ],
+ [
+  "You are given a short text written by one of these linguistic models.",
+  "\u201cThe answer must contain the precise name of the typewriter that wrote the text, and nothing else.\u201d"
+ ],
+ [
+  "You have been given a short text written by one of these models.",
+  "Answer with the exact name of the model who wrote the text and nothing else."
+ ],
+ [
+  "You are given a short text written by one of these linguistic models:",
+  "Answer with the exact name of the model who penned the letter, and nothing more."
+ ]
+]
