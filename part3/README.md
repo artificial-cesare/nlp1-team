@@ -227,8 +227,11 @@ Each takes minutes (the vote about 10× a greedy run), well within the 2 h limit
 - [x] Llama-1B fold-0 test: 0-shot minimal, framing A and C (job 30154868, config lines 1 and 4
   with `--model_name llama-1b-instruct`); at chance too (23 and 25 of 431 correct)
 - [x] Final-run lines 20–22 in `step1-configs.txt` (0-shot `minimal`: vote, Llama A and C)
-- [ ] Final runs on CV: lines 20–22 (`sbatch --array=20-22`, see "The final runs")
-- [ ] Held-out runs: line 1 done (`predictions/heldout/`); lines 4 and 20–22 to do
+- [x] Final runs on CV: lines 20–22 (job 30212059; see "The final runs")
+- [x] Held-out runs: line 1, then lines 4 and 20–22 (job 30212060), in `predictions/heldout/`
+- [x] Score item 5 (vote, with the average single sample) and Llama vs Qwen in
+  `step1_scoring.ipynb`; results in the log (items 7 and 8)
+- [x] Score the held-out runs (`step1_scoring.ipynb`); results in the log (item 9)
 - [ ] Write-up
 
 ## Step 1 (0-shot / few-shot prompting): decisions so far
@@ -323,6 +326,12 @@ Updated after every change, so this is the record for the write-up and the oral.
      instruction's list. Framing C ranks the same two first (79% and 19%), so the model doesn't
      "know" the answer and fail to say it. With examples, the favourites shift to
      `claude-opus-4-6` and `claude-sonnet-5`, still independent of the text.
+   - It isn't simply "the first name": in the question-4 run with the names shuffled (held-out,
+     `minimal-shuffled`), `claude-fable-5` moves to 16th place and disappears from the answers,
+     but the new first name, `gpt-5.6-luna`, gets only 3%; `claude-sonnet-5` (4th) takes 87%.
+     Llama-1B also prefers `claude-sonnet-5` (5th in the normal list). So position at the top of
+     the list matters, and `claude-sonnet-5` seems favoured as a name, probably as the most
+     familiar one.
    - k = 4 is worse (3.68%), but only because 36% of its answers are unreadable: on ~11k-token
      prompts the 0.5B model stops following the format. `cues` also hurts the format a little
      (6.3% unreadable at 0-shot against 1.1% for `minimal`).
@@ -349,3 +358,30 @@ Updated after every change, so this is the record for the write-up and the oral.
      fine-tuning trains the model to do exactly that.
    - Considered, not run: shuffling the name list in the instruction per text, to show that the
      70% `claude-fable-5` comes from list position. It wouldn't lift accuracy above chance.
+7. **Results of item 5 (sampling)** on the final setting, all 5 folds (`step1_scoring.ipynb`).
+   - All four decodings are at chance: vote 6.24% ± 1.00, framing C 6.20%, greedy 5.96%, the
+     average single sample 5.70%. The order is the expected one (single sample < greedy < vote),
+     but every gap is under 1 pp and inside the ROPE (P(ROPE) 0.68–0.83).
+   - The vote mostly fixes the format (0.1% unreadable, against 1.1% greedy and 2.7% for a single
+     sample) and answers `claude-fable-5` 72% of the time, like greedy.
+   - Vote vs C: −0.04 pp. The vote doesn't measurably beat greedy and ties with C, so there is no
+     hidden knowledge that sampling or scoring brings out.
+8. **Results of item 1 (Llama-3.2-1B vs Qwen2.5-0.5B)**, final setting, all 5 folds.
+   - Llama-1B is at chance too: 5.10% ± 0.52 with framing A, 5.37% ± 0.38 with C. Twice the size
+     and another family don't help.
+   - It collapses onto one name even more than Qwen: `claude-sonnet-5` 80% of the time with A and
+     96% with C (Qwen: `claude-fable-5` 70% and 79%). The two models favour different names, so the
+     favourite comes from the model, not from the texts.
+   - Llama vs Qwen: −0.86 pp (A) and −0.83 pp (C), undecided between "Qwen better" and
+     "equivalent" (P(ROPE) 0.54 and 0.68), almost never "Llama better". With A, part of the gap is
+     Llama's 3.8% unreadable answers (Qwen 1.1%). C vs A on Llama: a tie (P(ROPE) 0.92).
+9. **Held-out results** (540 texts, 30 per class), the final runs.
+   - Qwen 0-shot `minimal` greedy, the main result: **4.63%** balanced accuracy (CV 5.96%).
+     Framing C 5.19%, vote 6.11%; Llama-1B 5.56% (A) and 5.37% (C). All at chance (5.56%), within
+     about 1 sd of a random guesser (±1 pp on 540 texts), and every change from CV is under
+     1.4 pp. The same collapse as on CV (Qwen `claude-fable-5` 75–83%, Llama `claude-sonnet-5`
+     79–97%).
+   - **Step 1's answer:** prompting a small instruct model gets nothing out of these texts, with
+     any instruction, number of examples, decoding or model family we tried. The part-1 linear
+     probe on Qwen3-0.6B's hidden states reached 48.7%, so the style information is in a small
+     model's representations; asking for a name doesn't reach it. Step 2 (LoRA) tries that.
