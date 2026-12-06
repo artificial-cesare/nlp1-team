@@ -1,0 +1,85 @@
+{
+  "raw": {
+    "open-pool": 245586,
+    "prvsiyan": 15226
+  },
+  "after_source_filters": {
+    "open-pool": 245586,
+    "prvsiyan": 5326
+  },
+  "after_duplicates": {
+    "open-pool": 245370,
+    "prvsiyan": 5326
+  },
+  "labels_without_em_dash": [
+    "gemini-3.1-pro-preview",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash"
+  ],
+  "after_em_dash": {
+    "open-pool": 245370,
+    "prvsiyan": 5063
+  },
+  "complete_panels_open-pool": 932,
+  "complete_panels_prvsiyan": 100,
+  "left_out_same_prompt_id_as_val": 3484,
+  "external_train": {
+    "rows": 243349,
+    "by_source": {
+      "open-pool": 239186,
+      "prvsiyan": 4163
+    },
+    "by_model": {
+      "claude-fable-5": 12740,
+      "claude-opus-4-6": 12764,
+      "claude-opus-4-8": 13778,
+      "claude-opus-5": 11462,
+      "claude-sonnet-5": 15633,
+      "gemini-3.1-pro-preview": 10532,
+      "gemini-3.6-flash": 18523,
+      "gemini-3.7-flash": 6745,
+      "gemini-3.8-flash": 26650,
+      "glm-5.3": 12326,
+      "glm-5.3-flash": 12615,
+      "gpt-5.5": 14154,
+      "gpt-5.6-luna": 18649,
+      "gpt-5.6-sol": 14551,
+      "gpt-5.6-terra": 15521,
+      "gpt-6-astra": 11778,
+      "kimi-k3": 10352,
+      "qwen3.8-max": 4576
+    },
+    "prompts": 35958,
+    "fingerprint": "a4bdc52452ad758c063585a56889903712a04ab8e769fc2ca498b7b71229fa0f"
+  },
+  "external_val": {
+    "rows": 3600,
+    "by_source": {
+      "open-pool": 2700,
+      "prvsiyan": 900
+    },
+    "by_model": {
+      "claude-fable-5": 200,
+      "claude-opus-4-6": 200,
+      "claude-opus-4-8": 200,
+      "claude-opus-5": 200,
+      "claude-sonnet-5": 200,
+      "gemini-3.1-pro-preview": 200,
+      "gemini-3.6-flash": 200,
+      "gemini-3.7-flash": 200,
+      "gemini-3.8-flash": 200,
+      "glm-5.3": 200,
+      "glm-5.3-flash": 200,
+      "gpt-5.5": 200,
+      "gpt-5.6-luna": 200,
+      "gpt-5.6-sol": 200,
+      "gpt-5.6-terra": 200,
+      "gpt-6-astra": 200,
+      "kimi-k3": 200,
+      "qwen3.8-max": 200
+    },
+    "prompts": 200,
+    "fingerprint": "a95eda605dbb510409155ff45c166dd7dd1e791d8bd985c47362b832d03692d1"
+  }
+}
