@@ -75,6 +75,19 @@ if PARAPHRASES.exists():
 
 INSTRUCTION = INSTRUCTIONS["minimal"]  # the first version, kept for compatibility
 
+# Llama 3.2's chat template writes today's date into the system message, so the prompt would change
+# from day to day; this fixed date (the template's own fallback) keeps runs reproducible. Qwen's
+# template has no date and ignores it.
+CHAT_DATE = "26 Jul 2024"
+
+
+def chat(text: str, instruction: str) -> list[dict]:
+    """The prompt as chat messages; generate.py (prompting) and fine_tuning.py (training) share it."""
+    return [
+        {"role": "system", "content": instruction},
+        {"role": "user", "content": f"Input: {text}\nAnswer:"},
+    ]
+
 
 def parse_label(generated_string: str) -> int:
     """Map the LLM's output to a label id, or -1 if no model name is found.

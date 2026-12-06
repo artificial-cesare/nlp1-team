@@ -283,3 +283,28 @@ def heldout_scores(pred_dir, model_name, run, strict=True):
         "n_test": len(y_test),
         "pred": pred,
     }
+
+
+def split_scores(pred_dir, model_name, run, texts, y, strict=True, name=None):
+    """Score a one-"fold" run (held-out, OOD, attacked, ...) against given texts and labels.
+
+    Reads {pred_dir}/{model_name}_{run}_0.json and checks that its items are `texts` with labels
+    `y`, in order. Same output as heldout_scores.
+    """
+    path = Path(pred_dir) / f"{model_name}_{run}_0.json"
+    preds = json.loads(path.read_text())
+    texts, y = list(texts), np.asarray(y)
+    assert len(preds) == len(y), f"{len(preds)} predictions for {len(y)} texts in {path}"
+    pred = np.full(len(y), -1)
+    for i in range(len(y)):
+        p = preds[str(i)]
+        assert p["sentence"] == texts[i] and p["label"] == y[i], f"item {i}: wrong order"
+        pred[i] = p.get("greedy_label", p["predicted_label"]) if strict else p["predicted_label"]
+    return {
+        "model": "llm",
+        "name": name or f"{model_name}/{run}" + ("" if strict else "-retries"),
+        **llm_scores(y, pred),
+        "n_test": len(y),
+        "pred": pred,
+    }
+

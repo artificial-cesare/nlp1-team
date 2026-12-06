@@ -1,0 +1,23 @@
+# Question 2: one fine-tuning setting per line, "<tag> <fine_tuning.py arguments>".
+# finetune.sh runs line N as array task N; comments and empty lines are skipped.
+# Defaults (the baseline): --method lora --r 8 --lora_alpha 16 --lora_dropout 0.05
+# --target_modules q_proj k_proj v_proj o_proj --epochs 3 --batch_size 16 --lr 2e-4 --warmup 0.
+# One factor at a time from the baseline (line 2). Rank changes keep alpha = 2r, so the size of
+# the update stays comparable and only its capacity changes.
+
+# epochs
+lora-r8-e1 --epochs 1
+lora-r8-e3
+lora-r8-e5 --epochs 5
+# rank
+lora-r4-e3 --r 4 --lora_alpha 8
+lora-r16-e3 --r 16 --lora_alpha 32
+lora-r64-e3 --r 64 --lora_alpha 128
+# target modules
+lora-all-r8-e3 --target_modules all-linear
+# learning rate
+lora-r8-e3-lr5e-5 --lr 5e-5
+lora-r8-e3-lr5e-4 --lr 5e-4
+# IA3 (trains far fewer parameters, so it needs a higher learning rate)
+ia3-e3-lr3e-3 --method ia3 --lr 3e-3
+ia3-e3-lr1e-2 --method ia3 --lr 1e-2
