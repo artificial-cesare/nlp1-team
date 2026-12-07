@@ -1,0 +1,18 @@
+# Stage-1 readers (kaggle-strategy.md E3, E4). finetune.sh runs line N as array task N; comments and empty lines are
+# skipped. A line is "<tag> <kaggle_snellius.finetune_external arguments>", read when the task STARTS (so a pending
+# task can still be edited). Stage 2 of a finished tag: stage2.sh. Training data: shared/external.py (275,649 rows:
+# open pool, prvsiyan, 24k Claude API, 13k all-model API; the matched Gemini pairs are inside the open pool),
+# early stopping on the external val. p3 drops the three new datasets (sources open-pool prvsiyan excludes the pairs).
+# Every reader: LoRA r16 on all linear layers, multi-layer readout (--readout mix), 1 epoch, length-bucketed batches.
+
+# E3 pilots: Qwen3-8B-Base cut at layer 24 (as the public readers), at most 5,000 passages per class (about 80k),
+# about 1 h each on an H100. Compare with `score.py --head ... --vs p1-base`. Each arm changes one thing from p1.
+p1-base --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p2-supcon --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5
+p3-olddata --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --sources open-pool prvsiyan
+p4-allkimi --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --grad_ckpt
+
+# E4 scale-up, all data. Started before the pilots end (Snellius access ends Friday): the p1 recipe, the public
+# readers' recipe plus the new data and the Kimi filter. If a pilot arm wins clearly, edit line 6 before it starts.
+m1-q3.8-27b --model_id Qwen/Qwen3.8-27B --layer 40 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt --batch_size 16 --eval_every 2000
+m2-q3-14b --model_id Qwen/Qwen3-14B-Base --layer 24 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt

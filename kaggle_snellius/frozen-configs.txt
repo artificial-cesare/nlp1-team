@@ -1,0 +1,20 @@
+# Frozen embeddings + likelihood features (next-steps C2, C3). frozen.sh runs line N as array task N;
+# comments and empty lines are skipped. A line is the arguments of `python -m kaggle_snellius.embed_frozen`.
+# Lines 1-8 fit gpu_a100 (40 GB). Line 9 needs gpu_h100 (94 GB): submit it with --partition=gpu_h100.
+# Lines 2 and 9 come early because their layer scores choose --layer for fine-tuning lines 3-4 and 2.
+
+# 1. our current best encoder: a fresh baseline scored with the same code, plus the external sets
+--model_id Qwen/Qwen3-0.6B-Base --external
+# 2. the 8B reader's base model
+--model_id Qwen/Qwen3-8B-Base
+# 3-4. the same family, sizes in between
+--model_id Qwen/Qwen3-1.7B-Base --external
+--model_id Qwen/Qwen3-4B-Base
+# 5-7. newer generation (Qwen3.5: hybrid linear attention; base models exist up to 9B)
+--model_id Qwen/Qwen3.5-2B-Base
+--model_id Qwen/Qwen3.5-4B-Base
+--model_id Qwen/Qwen3.5-9B-Base
+# 8. GLM family likelihoods (3 of our classes are GLM, and GLM is confused with Claude)
+--model_id zai-org/GLM-4-9B-0414
+# 9. the Qwen3.8 generation (our class qwen3.8-max) and the 27B reader's base model. gpu_h100 only
+--model_id Qwen/Qwen3.8-27B --batch_size 8
