@@ -12,7 +12,13 @@ p2-supcon --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --l
 p3-olddata --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --sources open-pool prvsiyan
 p4-allkimi --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --grad_ckpt
 
-# E4 scale-up, all data. Started before the pilots end (Snellius access ends Friday): the p1 recipe, the public
-# readers' recipe plus the new data and the Kimi filter. If a pilot arm wins clearly, edit line 6 before it starts.
+# E4 scale-up, all data, week 2 (Snellius access ends 31 Dec). Shown with the p1 recipe, the public readers'
+# recipe plus the new data and the Kimi filter. If a pilot arm wins clearly, edit both lines before submitting.
 m1-q3.8-27b --model_id Qwen/Qwen3.8-27B --layer 40 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt --batch_size 16 --eval_every 2000
 m2-q3-14b --model_id Qwen/Qwen3-14B-Base --layer 24 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt
+
+# Extra E3 pilots (added once the budget was known: about 48,000 SBU). Appended so tasks 5 and 6 keep their numbers.
+# p5: an earlier cut layer; p6: two epochs; p7: p1 on all passages (about 3.5 h), also a cheap ensemble member.
+p5-layer18 --model_id Qwen/Qwen3-8B-Base --layer 18 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p6-2ep --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 2 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p7-8b-all --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --kimi_high_only --grad_ckpt

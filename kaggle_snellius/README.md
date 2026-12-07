@@ -1,6 +1,6 @@
-# kaggle_snellius: the GPU part of kaggle-strategy.md (E3 and E4), by Friday 11 Dec
+# kaggle_snellius: the GPU part of kaggle-strategy.md (E3 and E4), by 31 Dec
 
-Snellius access ends Friday, so the strategy's E3 (Qwen3-8B pilots) and E4 (scale-up) run this week, in parallel instead of one after the other. E2 (data) is done. E0 (fork and time the public stack) and E1 (validation harness) are laptop and Kaggle work that needs no GPU.
+Snellius access ends on 31 Dec, so the runs go in order: the Qwen3-8B pilots (E3) in week 1, the large readers (E4) with the pilots' winning recipe in week 2, a second large run in week 3, and everything copied off by 31 Dec. The last training job must end by 28 Dec. E2 (data) is done. E0 (fork and time the public stack) and E1 (validation harness) are laptop and Kaggle work that needs no GPU.
 
 | Run | What | Partition, time |
 |---|---|---|
@@ -8,11 +8,15 @@ Snellius access ends Friday, so the strategy's E3 (Qwen3-8B pilots) and E4 (scal
 | `p2-supcon` | p1 + whole-prompt batches + contrastive loss with siblings as hard negatives (our idea) | H100, about 1 h |
 | `p3-olddata` | p1 without the three new datasets (24k Claude API, 13k all-model API, 6.7k matched Gemini pairs) | H100, about 1 h |
 | `p4-allkimi` | p1 without the Kimi filter | H100, about 1 h |
-| `m1-q3.8-27b` | **Main bet.** Qwen3.8-27B cut at layer 40 of 64, p1's recipe, all 267k passages | H100, 6-13 h |
-| `m2-q3-14b` | Qwen3-14B-Base cut at layer 24, all passages; starts after the pilots, so it can take the winning recipe | H100, 3-5 h |
-| stage 2 of m1, m2 | Each trained further on our passages: once per CV fold (honest out-of-fold scores) and once on all 2,699 (the Kaggle model) | H100, 1-3 h each |
+| `m1-q3.8-27b` | **Main bet.** Qwen3.8-27B cut at layer 40 of 64, the pilots' winning recipe, all 267k passages | H100, 6-13 h |
+| `m2-q3-14b` | Qwen3-14B-Base cut at layer 24, all passages, the winning recipe | H100, 3-5 h |
+| `p5-layer18` | p1 cut at layer 18 instead of 24 | H100, about 1 h |
+| `p6-2ep` | p1 for 2 epochs | H100, about 2 h |
+| `p7-8b-all` | p1 on all passages: how much the full data adds, and a cheap ensemble member (fast on 2×T4) | H100, about 3.5 h |
+| `m3`, `m4` (week 3) | Chosen at the end of week 2, one per job slot: a rerun of m1 if it failed, and second large readers for the blend (another seed or base model) | H100, 6-13 h each |
+| stage 2 of every kept reader | Each trained further on our passages: once per CV fold (honest out-of-fold scores) and once on all 2,699 (the Kaggle model) | H100, 1-3 h each |
 
-Expected total: about 20-25 H100 hours, roughly 4,000-5,000 SBU (192 SBU/h). Check `accinfo` first. If short, drop `p4-allkimi`, then `m2`.
+Budget: about 48,000 SBU, roughly 250 H100 hours (192 SBU/h). The plan uses about 80 H100 hours (about 15,000 SBU); the rest is reserve for reruns. The limits that bind are time (2 jobs at once, last job ends 28 Dec) and the Kaggle notebook's 9 h on 2×T4, which caps how many large readers the final blend can run. So spare compute goes into better readers, not more of them.
 
 Each pilot arm changes one thing from p1, so each pair answers one question: does SupCon help (p2 vs p1), does the new data help (p1 vs p3), does the Kimi filter help, overall and for Kimi recall (p1 vs p4)? A pilot is judged on its stage-1 head: it never saw our passages, so its predictions on all 2,159 CV passages are out of sample, and `score.py --vs` runs the Bayesian test (ROPE 1 pp) on the 5 folds.
 
@@ -23,7 +27,7 @@ Each pilot arm changes one thing from p1, so each pair answers one question: doe
 - Readers: multi-layer readout (`--readout mix`: every kept layer mean-pooled, standardised and mixed with learned weights), `--sources`, and length-bucketed batches (padding falls from about 45% to 2.5% of tokens, so an epoch costs about half as much).
 - **Attention kernels.** Transformers already uses PyTorch's `scaled_dot_product_attention` (`sdpa`), the same call your DL project used for `--use_flash_attn`. On A100/H100 it runs the FlashAttention kernel, or the memory-efficient one when there is padding. Qwen3.8-27B is different: 3 of every 4 layers are linear attention, which needs the `flash-linear-attention` Triton kernels. Without them, transformers falls back to a slow reference implementation. `setup.sh` installs them and fails if the fallback is still used. `--attn flash_attention_2` also works if the separate `flash_attn` package is installed, but nothing needs it.
 
-## Monday evening
+## Week 1 (8-14 Dec), day 1: setup
 
 **Laptop**, in the repo:
 
@@ -59,20 +63,17 @@ Check the 27B log (`logs/finetune_<job>_5.out`):
 - `peak_gpu_gb` in `outputs/kaggle/finetune/m1-q3.8-27b/history.json` is under about 85;
 - the step lines give `s/step`. The full run is about 16,700 steps, so hours ≈ s/step × 4.6. If that is over 12, add `--n_per_class 8000` to the m1 line (about 130k passages; the forum found halving the pool costs about 1 point).
 
-## Tuesday morning: submit everything
+## Week 1: the pilots
 
 ```bash
-M1=$(sbatch --parsable --array=5 --time=14:00:00 kaggle_snellius/finetune.sh)          # 27B
-P=$(sbatch --parsable --array=1-4%1 --time=02:00:00 kaggle_snellius/finetune.sh)       # pilots, one at a time
-M2=$(sbatch --parsable --array=6 --time=06:00:00 --dependency=afterany:${P} kaggle_snellius/finetune.sh)
-sbatch --dependency=afterok:${M1}_5 --time=05:00:00 kaggle_snellius/stage2.sh m1-q3.8-27b --lr 2e-5 --grad_ckpt
-sbatch --dependency=afterok:${M2}_6 --time=02:00:00 kaggle_snellius/stage2.sh m2-q3-14b --lr 2e-5 --grad_ckpt
+sbatch --array=1-4,7-8%2 --time=03:00:00 kaggle_snellius/finetune.sh   # p1-p6, 2 at a time
+sbatch --array=9 --time=05:00:00 kaggle_snellius/finetune.sh            # p7 on all passages
 squeue -u $USER
 ```
 
-Students run at most 2 jobs at once: the 27B holds one slot, and the pilots and then the 14B share the other. Stage-2 jobs wait for their reader.
+Students run at most 2 jobs at once, so the pilots queue in pairs: about 6 h in all, plus queueing.
 
-## Tuesday to Wednesday: score the pilots as they finish (laptop)
+## Week 1: score the pilots (laptop)
 
 ```bash
 rsync -avh --include='*/' --include='labelled.npz' --include='*.json' --exclude='*' \
@@ -81,23 +82,59 @@ uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p1-base/la
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p2-supcon/labelled.npz --save p2-supcon --vs p1-base
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p3-olddata/labelled.npz --save p3-olddata --vs p1-base
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p4-allkimi/labelled.npz --save p4-allkimi --vs p1-base
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p5-layer18/labelled.npz --save p5-layer18 --vs p1-base
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p6-2ep/labelled.npz --save p6-2ep --vs p1-base
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p7-8b-all/labelled.npz --save p7-8b-all --vs p1-base
 ```
 
 Each line prints balanced accuracy over the 5 folds, recall for Kimi, GLM-5.3, GLM-5.3-flash and Fable, and P(better) / P(ROPE) / P(worse) against p1. Decision rule: an arm beats p1 if P(better) > 0.9.
 
-- **If p2, p3 or p4 beats p1:** before the 14B starts, edit its line (line 6) on Snellius: add `--batching prompt --supcon_weight 0.5` (p2), `--sources open-pool prvsiyan` (p3) or remove `--kimi_high_only` (p4). It reads the line when it starts. The 27B keeps p1's recipe; there is no time to rerun it.
+- **If p2, p3 or p4 beats p1:** before week 2, edit the m1 and m2 lines (array tasks 5 and 6) in `finetune-configs.txt` on Snellius: add `--batching prompt --supcon_weight 0.5` (p2), `--sources open-pool prvsiyan` (p3) or remove `--kimi_high_only` (p4). Both large readers take the winning recipe.
+- **If p5 beats p1:** cut the large readers earlier by the same fraction (18 of 36 layers is half: layer 20 for the 14B's 40, layer 32 for the 27B's 64).
+- **If p6 beats p1:** `--epochs 2` for the large readers, and double their time requests.
+- **p7 vs p1** says how much the full data adds. p7 also gets a stage 2 (`stage2.sh p7-8b-all --lr 2e-5 --grad_ckpt`) as a cheap ensemble member.
 - **If nothing beats p1**, leave everything as it is.
 
-## Thursday to Friday: collect everything before access ends
+## Week 2 (15-21 Dec): the large readers
 
 ```bash
-rsync -avh <user>@snellius.surf.nl:<repo>/outputs/kaggle/ outputs/kaggle/     # all of it, trained.pt included
+M1=$(sbatch --parsable --array=5 --time=14:00:00 kaggle_snellius/finetune.sh)          # 27B
+M2=$(sbatch --parsable --array=6 --time=06:00:00 kaggle_snellius/finetune.sh)          # 14B
+sbatch --dependency=afterok:${M1}_5 --time=05:00:00 kaggle_snellius/stage2.sh m1-q3.8-27b --lr 2e-5 --grad_ckpt
+sbatch --dependency=afterok:${M2}_6 --time=02:00:00 kaggle_snellius/stage2.sh m2-q3-14b --lr 2e-5 --grad_ckpt
+squeue -u $USER
+```
+
+The 27B and the 14B hold one slot each; stage-2 jobs wait for their reader. If the 27B smoke test gave more than 12 h for the full run, raise its `--time` (Snellius allows up to 120 h) instead of cutting passages; it must still end with room for stage 2 before week 3.
+
+**End of week 2, on the laptop:** score both.
+
+```bash
+rsync -avh --include='*/' --include='labelled.npz' --include='*.json' --exclude='*' \
+  <user>@snellius.surf.nl:<repo>/outputs/kaggle/ outputs/kaggle/          # small files only
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/m1-q3.8-27b/labelled.npz --save m1-stage1
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/m1-q3.8-27b-fold{0,1,2,3,4}/labelled.npz --save m1-27b --vs m1-stage1
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/m2-q3-14b-fold{0,1,2,3,4}/labelled.npz --save m2-14b --vs m1-27b
 ```
 
 E4 keep rule (strategy): the stage-2 out-of-fold score beats the public Qwen3-14B reader's 0.635. Expect our CV to read about 0.03-0.04 above the leaderboard, as the forum reports for every pool-trained model.
+
+## Week 3 (22-28 Dec): two more large runs
+
+Pick `m3` and `m4` from the week 2 scores and add them as new lines at the end of `finetune-configs.txt` (array tasks 10 and 11):
+- **m1 failed or missed the keep rule:** m3 reruns it with the fix (another learning rate, cut layer or fewer passages).
+- **m1 passed:** second large readers for the blend: another seed of the 27B, or another base model. Independent runs make more different errors than extra members on the same data.
+- Before adding a reader, check with Liam that the Kaggle notebook has time to run it (E0 measures the free time).
+
+Submit them as in week 2 with `--array=10` and `--array=11`, one per slot, each with its stage 2. They must finish by 28 Dec. `/scratch-shared` keeps files 14 days, so rerun the model download loop on the login node first (it fetches only what is missing).
+
+## 29-31 Dec: collect everything before access ends
+
+```bash
+rsync -avh <user>@snellius.surf.nl:<repo>/outputs/kaggle/ outputs/kaggle/     # all of it, trained.pt included
+```
+
+Check that every `<tag>-all/trained.pt` arrived before 31 Dec.
 
 If a reader hit its time limit, its best checkpoint is saved: `sbatch --array=N --time=01:00:00 kaggle_snellius/finetune.sh --embed_only` finishes it. A failed stage 2: resubmit `stage2.sh` with the same arguments.
 
