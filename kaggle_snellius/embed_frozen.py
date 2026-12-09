@@ -54,7 +54,7 @@ def embed(model, tok, texts, layers, batch_size: int, max_len: int, dev: str, la
     """(hidden (n, len(layers), d) float16, lm (n, 7) float32) for texts, in input order."""
     ids = tokenize(tok, texts, max_len)
     print(f"{label}: {len(ids):,} texts, {sum(len(x) >= max_len for x in ids)} truncated at {max_len} tokens", flush=True)
-    hidden = np.zeros((len(ids), len(layers), model.config.hidden_size), dtype=np.float16)
+    hidden = np.zeros((len(ids), len(layers), model.config.get_text_config().hidden_size), dtype=np.float16)
     lm = np.zeros((len(ids), len(LM_NAMES)), dtype=np.float32)
     prog, done = Progress(len(ids), label), 0
     for pos in by_length(ids, batch_size):
@@ -84,8 +84,9 @@ def main():
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(a.model_id, dtype=dtype(dev)).to(dev).eval()
-    n_layers = model.config.num_hidden_layers
-    print(f"{a.model_id} on {dev}: {n_layers} layers, d = {model.config.hidden_size}, "
+    text_cfg = model.config.get_text_config()  # multimodal models (Gemma 4) keep the LM's sizes in text_config
+    n_layers = text_cfg.num_hidden_layers
+    print(f"{a.model_id} on {dev}: {n_layers} layers, d = {text_cfg.hidden_size}, "
           f"loaded in {time.time() - t0:.0f}s", flush=True)
 
     ids, texts = labelled()

@@ -151,3 +151,85 @@ Three lanes that run in parallel and meet only through fixed file formats, so no
 2. Who is available over the holidays. Snellius: about 48,000 SBU until 31 Dec; the plan uses about 15,000, so time and the 9 h Kaggle limit bind, not budget.
 3. Merge with friends' team before 6 Jan, or keep the exchange to ideas?
 4. E6 (paid generation) is off: the team decided on no money spent (7 Dec).
+
+## 11. What tells one model from another? A search (9 Dec)
+
+A record of how we looked for new signals, written so it can become part of the blog post. Each idea starts from where a model's habits come from (tokenizer, pretraining data, post-training, decoding), is tested on our 2,159 training passages and kept only if it adds something to what we already have.
+
+### 11.1 Topic first: why centring worked, in one picture
+
+Before looking for new signals we checked what the embeddings already encode. `part1/figures/s7b_centring_embeddings.png` (script `part1/centring_embedding_figure.py`) shows a UMAP map (a 2-D layout that keeps nearby points nearby) of the Qwen3-0.6B-Base layer-14 embeddings, before and after prompt-centring. Before centring, every passage sits on a small island with the other answers to the same prompt: 97% of each passage's 10 nearest neighbours answer the same prompt, and only 21% come from the same family. The prompt explains 63% of the embedding variance and the model 3%. After centring, the islands vanish and the points group by family (2% same prompt, 59% same family); Gemini separates cleanly. Topic drowns authorship until it is removed, which is why centring gave +14.5 pp in CV. It cannot be used on Kaggle's test (section 3), so the search below looks for signals that need no prompt groups.
+
+### 11.2 The EDA's features as a representation (part1/handcrafted_features.py)
+
+The 23 features the part 1 EDA tested (word length, 13 punctuation rates, 4 quote rates, 6 vocabulary rates) reach 28.3% balanced accuracy alone with logistic regression, against 12.3% for length only. Added to the raw Qwen3-0.6B embedding they give +2.3 pp (P(better) 0.91), the setting Kaggle's test forces. Prompt-centred, all 29 hand features of 11.3 add +1.5 pp to the best centred system (50.3%, P(better) 0.74: inconclusive). Punctuation depends less on topic than embeddings do, so centring helps them less (+5.7 pp against +14.5 pp).
+
+### 11.3 New candidate signals and what they gave
+
+Sources: Wikipedia's "Signs of AI writing" (a field guide of the WikiProject AI Cleanup), "Idiosyncrasies in Large Language Models" (Sun et al., ICML 2025: 97% accuracy across five chatbots; the signal lives in word-level distributions and survives paraphrasing), FDLLM (tokenizer boundaries and sampling noise as fingerprints) and TRACE (token ranks under a small reference model). Kendall's W is the EDA's within-prompt test (0: models order randomly from prompt to prompt; 1: same order on every prompt). For scale, the em dash has W = 0.48.
+
+| Signal (origin) | W | Who drives it | Verdict |
+|---|---|---|---|
+| 3-item lists, "X, Y and Z" (post-training) | 0.21 | GPT-5.5/5.6 and Qwen high; GPT-6 back at average | Kept |
+| Oxford comma share (post-training) | 0.21 | same as lists | Kept |
+| "AI vocabulary" from Wikipedia's lists: pivotal, testament, landscape, underscore, quietly... (post-training) | 0.15 (0.42 between families) | Gemini | Kept |
+| Mean sentence length (post-training) | 0.11 | GPT-6 shortest of the GPTs, as Wikipedia notes for GPT-6; Opus 4.6 longest | Kept |
+| Lexical diversity, MATTR: share of distinct words in a sliding 50-word window | 0.11 | Gemini 3.7/3.8 high, 3.1 low; Opus 5 lowest of the Claudes | Kept |
+| Trailing "-ing" clauses, ", highlighting..." (post-training) | 0.09 | Gemini, Qwen, Sonnet 5 | Kept |
+| "serves as / stands as"; sentence openers But/And/So, This/It | 0.04-0.07 | weak | Dropped |
+| Negative parallelism: "not just X", "rather than", "it's not X, it's Y" | 0.05 | weak everywhere | Dropped, despite its fame |
+| British spelling, colon + capital, question endings, number ranges | ≤ 0.02 | none | Dropped |
+| Math notation: superscripts, the minus sign −, Greek letters | 0.01 | Opus and GLM superscripts; only GPT-5.6/6 use −; Kimi Greek | Too rare (1-2% of passages) |
+| Own-tokenizer efficiency: is a model's text cheaper to encode with its own tokenizer? (tokenizer) | ≤ 0.03 | No: GPT text is not cheaper under GPT's o200k tokenizer, nor Qwen's under Qwen's | Failed; -0.1 pp in CV |
+| Chinese-origin traces in GLM, Kimi and Qwen: CJK characters, full-width punctuation (pretraining data) | none | no such character in any passage | Failed |
+
+The 6 kept features (`style_features`) add +0.8 pp to the 23 alone and +0.5 pp on top of Qwen3, both within the 1 pp ROPE (P(rope) 0.55 and 0.65). All 29 together add +2.7 pp to raw Qwen3 (36.9%, P(better) 0.97). Their value is narrower than the overall score shows: several of them separate siblings, the models of one family that cause half of all errors. With Qwen3, sibling accuracy (the right model, given the right family) rises from 51.1% to 52.3%: Gemini +2.7 pp, Claude +1.5 pp, GLM -3.0 pp. The general lesson matches Wikipedia's: these signs drift with each model generation (GPT-6 dropped GPT-5's list habit and shortened its sentences), so they tell versions apart better than families. All 29 hand features are now `hand_features`; the comparison script reports sibling accuracy next to balanced accuracy.
+
+### 11.4 The idea worth GPU time: likelihood under an open relative of each family
+
+The public stack's biggest single gain (+0.04) is the GLM stage: GLM's weights are open, and GLM finds its own text unsurprising. The same logic extends to closed models that have an open relative from the same lab, trained on similar data with the same tokenizer:
+
+| Family | Open relative | `frozen-configs.txt` line |
+|---|---|---|
+| Qwen | Qwen3-8B-Base, Qwen3.8-27B | 2, 9 (configured since 7 Dec, never run) |
+| GLM | GLM-4-9B (an older GLM; the stack's GLM stage uses GLM-5.3 itself) | 8 |
+| GPT | gpt-oss-20b, OpenAI's open-weight model (Apache 2.0) | 10 (new) |
+| Gemini | Gemma 4 12B, same lab and tokenizer | 11 (new) |
+| Kimi | open weights exist but are too large for 2×T4 | none |
+| Claude | none | none |
+
+`embed_frozen.py` already computes 7 likelihood features per passage (mean and spread of surprisal, entropy, token rank, share of tokens that were the model's first choice). The first-choice share also reads the sampling temperature, which providers set differently. Changes for these runs: `embed_frozen.py` reads sizes through `config.get_text_config()`, because Gemma 4 loads as a multimodal model; both new architectures were checked end to end on randomly initialised small copies. `kaggle_snellius/stack.py --lm` feeds the likelihood features of several relatives into one regression, so it can use their ratios (GPT text should be less surprising under gpt-oss than under Gemma), and reports what they add overall and between siblings.
+
+**Laptop check (9 Dec), Qwen3-0.6B-Base as the only relative** (5 folds of the first CV repeat, so wider error bars than the 50-fold numbers above). The 7 likelihood features add +2.7 pp to the 29 hand features (31.7% against 28.9%, P(better) 0.82) and lift sibling accuracy from 42.0% to 45.1%, mostly for GPT (+4.6 pp) and Gemini (+4.7 pp). On top of the raw Qwen3 embedding classifier and the hand features they add +1.1 pp (37.8%, P(better) 0.55, inconclusive); GLM siblings drop by 5.8 pp. That three-part stack beats the raw Qwen3 classifier alone by +3.7 pp (P(better) 0.95), a laptop version of the planned ensemble (fine-tuned reader, contrastive representations, hand features). A 0.6B Qwen is a weak relative of every family. Likelihood is cheap to add and helps where the representation is weak, so the matched relatives on Snellius are worth their 1 h jobs.
+
+**On Snellius** (after the week-1 pilots, which have priority for the 2 job slots), from `~/nlp1-cesare`:
+
+```bash
+for m in openai/gpt-oss-20b google/gemma-4-12B zai-org/GLM-4-9B-0414; do   # login node; rerun if killed: it resumes
+  uv run --no-project --with huggingface_hub hf download $m || break
+done
+sbatch --array=10 --partition=gpu_h100 --cpus-per-task=16 --time=00:20:00 kaggle_snellius/frozen.sh --limit 64  # smoke test
+sbatch --array=2,8 --time=01:00:00 kaggle_snellius/frozen.sh                                                  # A100
+sbatch --array=9-11%2 --partition=gpu_h100 --cpus-per-task=16 --time=01:00:00 kaggle_snellius/frozen.sh       # H100
+```
+
+**Scoring on the laptop:**
+
+```bash
+rsync -avh --include='*/' --include='labelled.npz' --include='info.json' --exclude='*' \
+  scur0112@snellius.surf.nl:nlp1-cesare/outputs/kaggle/frozen/ outputs/kaggle/frozen/
+F=outputs/kaggle/frozen
+uv run python -m kaggle_snellius.stack --hand --lm $F/{Qwen--Qwen3-8B-Base,zai-org--GLM-4-9B-0414,Qwen--Qwen3.8-27B,openai--gpt-oss-20b,google--gemma-4-12B}/labelled.npz
+uv run python -m kaggle_snellius.stack --members p1-base --hand --lm $F/openai--gpt-oss-20b/labelled.npz   # on top of a reader
+```
+
+**Decision rule:** a relative is worth packaging for Kaggle if its features, added to the best reader stack, gain more than the E1 draw spread or raise sibling accuracy in its own family. Then Liam checks it fits the 9 h notebook (gpt-oss-20b is a mixture of experts with about 3.6B active parameters, so it is the cheapest to run). One untested refinement: gpt-oss and Gemma 4 are chat-tuned, and the passages were written as chat answers, so scoring each passage inside the chat template may sharpen the signal.
+
+### 11.5 Files
+
+| File | What |
+|---|---|
+| `part1/centring_embedding_figure.py` | UMAP figure of 11.1 (`uv run --no-sync --with umap-learn python ...`) |
+| `part1/handcrafted_features.py` | `eda_features` (23), `style_features` (6), `hand_features` (29), `sibling_accuracy`; the CV comparisons of 11.2-11.3 |
+| `kaggle_snellius/stack.py` | Stacks saved readers, hand features and likelihood features with one logistic regression |
+| `kaggle_snellius/frozen-configs.txt` | Lines 10-11: gpt-oss-20b and Gemma 4 12B |
