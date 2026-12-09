@@ -22,3 +22,10 @@ m2-q3-14b --model_id Qwen/Qwen3-14B-Base --layer 24 --readout mix --lora_r 16 --
 p5-layer18 --model_id Qwen/Qwen3-8B-Base --layer 18 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt
 p6-2ep --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 2 --n_per_class 5000 --kimi_high_only --grad_ckpt
 p7-8b-all --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --kimi_high_only --grad_ckpt
+
+# Contrastive arms (9 Dec), appended so tasks 1-9 keep their numbers. Prompt batches now use every row once per epoch
+# (as p1) and are packed to give rows SupCon positives. One change per comparison: p8 vs p1 = prompt batches alone,
+# p2 vs p8 = SupCon alone, p9 vs p2 = a projection head for SupCon, p10 vs p2 = same-family models as weak positives.
+p8-prompt --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt
+p9-supcon-proj --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5 --proj_dim 128
+p10-supcon-fam --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5 --supcon_family 0.3

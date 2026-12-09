@@ -5,7 +5,7 @@ Snellius access ends on 31 Dec, so the runs go in order: the Qwen3-8B pilots (E3
 | Run | What | Partition, time |
 |---|---|---|
 | `p1-base` | Qwen3-8B-Base cut at layer 24, LoRA r16, multi-layer readout, all 4 external sources, Kimi rows with reasoning on only. 5,000 passages per class, 1 epoch | H100, about 1 h |
-| `p2-supcon` | p1 + whole-prompt batches + contrastive loss with siblings as hard negatives (our idea) | H100, about 1 h |
+| `p2-supcon` | p8 + contrastive loss (SupCon on the pooled vector, positive = same model) with siblings on the same prompt as hard negatives (our idea) | H100, about 1 h |
 | `p3-olddata` | p1 without the three new datasets (24k Claude API, 13k all-model API, 6.7k matched Gemini pairs) | H100, about 1 h |
 | `p4-allkimi` | p1 without the Kimi filter | H100, about 1 h |
 | `m1-q3.8-27b` | **Main bet.** Qwen3.8-27B cut at layer 40 of 64, the pilots' winning recipe, all 267k passages | H100, 6-13 h |
@@ -13,12 +13,15 @@ Snellius access ends on 31 Dec, so the runs go in order: the Qwen3-8B pilots (E3
 | `p5-layer18` | p1 cut at layer 18 instead of 24 | H100, about 1 h |
 | `p6-2ep` | p1 for 2 epochs | H100, about 2 h |
 | `p7-8b-all` | p1 on all passages: how much the full data adds, and a cheap ensemble member (fast on 2×T4) | H100, about 3.5 h |
+| `p8-prompt` | p1 with whole-prompt batches, no contrastive loss: separates the batching from the loss | H100, about 1 h |
+| `p9-supcon-proj` | p2 with SupCon on a 128-d MLP projection of the pooled vector (as in Khosla et al.) | H100, about 1 h |
+| `p10-supcon-fam` | p2 with other models of the same family as weak positives (weight 0.3, as in DeTeCtive) | H100, about 1 h |
 | `m3`, `m4` (week 3) | Chosen at the end of week 2, one per job slot: a rerun of m1 if it failed, and second large readers for the blend (another seed or base model) | H100, 6-13 h each |
 | stage 2 of every kept reader | Each trained further on our passages: once per CV fold (honest out-of-fold scores) and once on all 2,699 (the Kaggle model) | H100, 1-3 h each |
 
 Budget: about 48,000 SBU, roughly 250 H100 hours (192 SBU/h). The plan uses about 80 H100 hours (about 15,000 SBU); the rest is reserve for reruns. The limits that bind are time (2 jobs at once, last job ends 28 Dec) and the Kaggle notebook's 9 h on 2×T4, which caps how many large readers the final blend can run. So spare compute goes into better readers, not more of them.
 
-Each pilot arm changes one thing from p1, so each pair answers one question: does SupCon help (p2 vs p1), does the new data help (p1 vs p3), does the Kimi filter help, overall and for Kimi recall (p1 vs p4)? A pilot is judged on its stage-1 head: it never saw our passages, so its predictions on all 2,159 CV passages are out of sample, and `score.py --vs` runs the Bayesian test (ROPE 1 pp) on the 5 folds.
+Each pilot arm changes one thing from p1, so each pair answers one question: do whole-prompt batches help (p8 vs p1), does SupCon help on top of them (p2 vs p8), does it need a projection head (p9 vs p2) or family-level positives (p10 vs p2), does the new data help (p1 vs p3), does the Kimi filter help, overall and for Kimi recall (p1 vs p4)? A pilot is judged on its stage-1 head: it never saw our passages, so its predictions on all 2,159 CV passages are out of sample, and `score.py --vs` runs the Bayesian test (ROPE 1 pp) on the 5 folds.
 
 ## What changed in the code for strategy v2
 
@@ -66,12 +69,12 @@ Check the 27B log (`logs/finetune_<job>_5.out`):
 ## Week 1: the pilots
 
 ```bash
-sbatch --array=1-4,7-8%2 --time=03:00:00 kaggle_snellius/finetune.sh   # p1-p6, 2 at a time
+sbatch --array=1-4,7-8,10-12%2 --time=03:00:00 kaggle_snellius/finetune.sh   # p1-p6 and p8-p10, 2 at a time
 sbatch --array=9 --time=05:00:00 kaggle_snellius/finetune.sh            # p7 on all passages
 squeue -u $USER
 ```
 
-Students run at most 2 jobs at once, so the pilots queue in pairs: about 6 h in all, plus queueing.
+Students run at most 2 jobs at once, so the pilots queue in pairs: about 8 h in all, plus queueing. Each log's `batches:` line (also `batch_stats` in `history.json`) shows what SupCon sees: share of rows with a same-model positive in their batch (about 94% for prompt batches on the pilot data), mean positives, share of rows with a sibling on the same prompt, and rows per epoch (the same for every arm with the same data).
 
 ## Week 1: score the pilots (laptop)
 
@@ -85,11 +88,16 @@ uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p4-allkimi
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p5-layer18/labelled.npz --save p5-layer18 --vs p1-base
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p6-2ep/labelled.npz --save p6-2ep --vs p1-base
 uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p7-8b-all/labelled.npz --save p7-8b-all --vs p1-base
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p8-prompt/labelled.npz --save p8-prompt --vs p1-base
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p2-supcon/labelled.npz --vs p8-prompt          # SupCon alone
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p9-supcon-proj/labelled.npz --save p9-supcon-proj --vs p2-supcon
+uv run python -m kaggle_snellius.score --head outputs/kaggle/finetune/p10-supcon-fam/labelled.npz --save p10-supcon-fam --vs p2-supcon
 ```
 
 Each line prints balanced accuracy over the 5 folds, recall for Kimi, GLM-5.3, GLM-5.3-flash and Fable, and P(better) / P(ROPE) / P(worse) against p1. Decision rule: an arm beats p1 if P(better) > 0.9.
 
-- **If p2, p3 or p4 beats p1:** before week 2, edit the m1 and m2 lines (array tasks 5 and 6) in `finetune-configs.txt` on Snellius: add `--batching prompt --supcon_weight 0.5` (p2), `--sources open-pool prvsiyan` (p3) or remove `--kimi_high_only` (p4). Both large readers take the winning recipe.
+- **If p3 or p4 beats p1:** before week 2, edit the m1 and m2 lines (array tasks 5 and 6) in `finetune-configs.txt` on Snellius: add `--sources open-pool prvsiyan` (p3) or remove `--kimi_high_only` (p4). Both large readers take the winning recipe.
+- **Contrastive arms:** if p2 beats both p1 and p8, add `--batching prompt --supcon_weight 0.5` to m1 and m2, plus `--proj_dim 128` if p9 beats p2, or `--supcon_family 0.3` if p10 beats p2 (not both: that pair was not tested). If only p8 beats p1, add just `--batching prompt`. Check Kimi, GLM and Gemini 3.7/3.8 recall too: the loss targets sibling errors, which balanced accuracy can hide.
 - **If p5 beats p1:** cut the large readers earlier by the same fraction (18 of 36 layers is half: layer 20 for the 14B's 40, layer 32 for the 27B's 64).
 - **If p6 beats p1:** `--epochs 2` for the large readers, and double their time requests.
 - **p7 vs p1** says how much the full data adds. p7 also gets a stage 2 (`stage2.sh p7-8b-all --lr 2e-5 --grad_ckpt`) as a cheap ensemble member.
@@ -156,6 +164,7 @@ Outputs go to `outputs/kaggle/` (not in git): per run `settings.json`, `trained.
 ## Checked on the laptop (7 Dec)
 
 - Stage 1 (multi-layer readout, source and Kimi filters, gradient checkpointing, prompt batches with contrastive loss), stage 2 from its checkpoint, `score.py --head --save --vs`: end to end on Qwen3-0.6B.
+- 9 Dec: the reworked prompt batches use every external row exactly once per epoch, in as many steps as random batches (2,739 on the pilot data). SupCon with `--supcon_family 0` gives the old loss exactly. Stage 1 with `--proj_dim` and `--supcon_family`, then stage 2 from it: end to end on Qwen3-0.6B.
 - The readout mixes exactly the kept layers, for Qwen3 and the Qwen3.5 architecture of Qwen3.8-27B. A model cut at layer N gives the frozen layer-N vector. Qwen3.5 vectors do not change with padding.
 - Length buckets cover every passage once per epoch.
 - A reloaded checkpoint reproduces its external-val score; a checkpoint from another model is rejected.
