@@ -72,7 +72,7 @@ Done when `kaggle_snellius/logs/setup_<job>.out` ends with `SETUP OK`. Rerun `se
 
 ```bash
 sbatch --array=1,11-12%2 --time=00:40:00 kaggle_snellius/finetune.sh --max_steps 60 --eval_every 30   # p1, p9, p10
-sbatch --array=5 --time=00:50:00 kaggle_snellius/finetune.sh --max_steps 30 --eval_every 15 --n_per_class 100  # 27B
+sbatch --array=5 --time=00:45:00 kaggle_snellius/finetune.sh --max_steps 200 --eval_every 1000000 --n_per_class 300  # 27B
 ```
 
 Every log (`kaggle_snellius/logs/finetune_<job>_<task>.out`) must end with `reloaded model, external val balanced accuracy ...`. Tasks 11 and 12 cover every contrastive option (prompt batches, SupCon, projection head, family positives); their `batches:` line should show `rows_with_positive` about 0.94. The smoke runs write to the real tags' folders; the full runs overwrite them.
@@ -80,7 +80,7 @@ Every log (`kaggle_snellius/logs/finetune_<job>_<task>.out`) must end with `relo
 In the 27B log, also check:
 - it says `flash-linear-attention kernels available`;
 - `peak_gpu_gb` in `outputs/kaggle/finetune/m1-q3.8-27b/history.json` is under about 85;
-- the step lines give `s/step`. The full run is about 16,700 steps, so hours ≈ s/step × 4.6. If that is over 12, raise m1's `--time` in step 7 (Snellius allows up to 120 h), or add `--n_per_class 8000` to the m1 line (about 130k passages; the forum found halving the pool costs about 1 point).
+- the step lines (printed every 100 steps; the run makes 200 with a single evaluation at the end, so the time is training only) give `s/step`: read the one at step 200. The full run is about 16,700 steps, so hours ≈ s/step × 4.6. If that is over 12, raise m1's `--time` in step 7 (Snellius allows up to 120 h), or add `--n_per_class 8000` to the m1 line (about 130k passages; the forum found halving the pool costs about 1 point).
 
 ### 4. E3 pilots (jobs, week 1)
 
