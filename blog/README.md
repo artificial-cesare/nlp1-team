@@ -2,7 +2,7 @@
 
 Code and data behind the blog figures. Run every script from the repo root with the project environment.
 
-All plot scripts share one palette and font setup, repeated at the top of each file (`INK`, `INK2`, `BASE`, the accent colours and `plt.rcParams`). To restyle, change those lines in every script so the figures stay consistent.
+All plot scripts import `blog/style.py`, which reuses the publication style of the part 1 EDA figures (`graphs/eda/quote_style_heatmap.png`, `model_profiles_pca.png`): fonts and ink colours from `part1/eda.py`, the Purples accent of the heatmap, and `finish()`, which adds the title, subtitle and caption at the same size as the EDA figures once a figure is shrunk to a 6.5 in doc page, then saves at 200 dpi. To restyle, change `part1/eda.py` (shared with the EDA figures) or `blog/style.py`.
 
 | Figure | Plot (fast, tracked inputs only) | Data step (slow, needs untracked inputs) |
 |---|---|---|
