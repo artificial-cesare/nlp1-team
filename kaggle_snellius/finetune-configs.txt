@@ -1,0 +1,31 @@
+# Stage-1 readers (kaggle-strategy.md E3, E4). finetune.sh runs line N as array task N; comments and empty lines are
+# skipped. A line is "<tag> <kaggle_snellius.finetune_external arguments>", read when the task STARTS (so a pending
+# task can still be edited). Stage 2 of a finished tag: stage2.sh. Training data: shared/external.py (275,649 rows:
+# open pool, prvsiyan, 24k Claude API, 13k all-model API; the matched Gemini pairs are inside the open pool),
+# early stopping on the external val. p3 drops the three new datasets (sources open-pool prvsiyan excludes the pairs).
+# Every reader: LoRA r16 on all linear layers, multi-layer readout (--readout mix), 1 epoch, length-bucketed batches.
+
+# E3 pilots: Qwen3-8B-Base cut at layer 24 (as the public readers), at most 5,000 passages per class (about 80k),
+# about 1 h each on an H100. Compare with `score.py --head ... --vs p1-base`. Each arm changes one thing from p1.
+p1-base --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p2-supcon --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5
+p3-olddata --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --sources open-pool prvsiyan
+p4-allkimi --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --grad_ckpt
+
+# E4 scale-up, all data, week 2 (Snellius access ends 31 Dec). Shown with the p1 recipe, the public readers'
+# recipe plus the new data and the Kimi filter. If a pilot arm wins clearly, edit both lines before submitting.
+m1-q3.8-27b --model_id Qwen/Qwen3.8-27B --layer 40 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt --batch_size 16 --eval_every 2000
+m2-q3-14b --model_id Qwen/Qwen3-14B-Base --layer 24 --readout mix --lora_r 16 --lr 1e-4 --epochs 1 --kimi_high_only --grad_ckpt
+
+# Extra E3 pilots (added once the budget was known: about 48,000 SBU). Appended so tasks 5 and 6 keep their numbers.
+# p5: an earlier cut layer; p6: two epochs; p7: p1 on all passages (about 3.5 h), also a cheap ensemble member.
+p5-layer18 --model_id Qwen/Qwen3-8B-Base --layer 18 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p6-2ep --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 2 --n_per_class 5000 --kimi_high_only --grad_ckpt
+p7-8b-all --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --kimi_high_only --grad_ckpt
+
+# Contrastive arms (9 Dec), appended so tasks 1-9 keep their numbers. Prompt batches now use every row once per epoch
+# (as p1) and are packed to give rows SupCon positives. One change per comparison: p8 vs p1 = prompt batches alone,
+# p2 vs p8 = SupCon alone, p9 vs p2 = a projection head for SupCon, p10 vs p2 = same-family models as weak positives.
+p8-prompt --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt
+p9-supcon-proj --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5 --proj_dim 128
+p10-supcon-fam --model_id Qwen/Qwen3-8B-Base --layer 24 --readout mix --lora_r 16 --lr 2e-4 --epochs 1 --n_per_class 5000 --kimi_high_only --grad_ckpt --batching prompt --supcon_weight 0.5 --supcon_family 0.3

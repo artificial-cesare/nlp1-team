@@ -1,14 +1,20 @@
 {
   "raw": {
     "open-pool": 245586,
-    "prvsiyan": 15226
+    "prvsiyan": 15226,
+    "claude-api": 24153,
+    "ali13k": 13141
   },
   "after_source_filters": {
     "open-pool": 245586,
+    "claude-api": 20096,
+    "ali13k": 13141,
     "prvsiyan": 5326
   },
   "after_duplicates": {
     "open-pool": 245370,
+    "claude-api": 20096,
+    "ali13k": 13141,
     "prvsiyan": 5326
   },
   "labels_without_em_dash": [
@@ -19,39 +25,49 @@
   ],
   "after_em_dash": {
     "open-pool": 245370,
+    "claude-api": 20096,
+    "ali13k": 12719,
     "prvsiyan": 5063
+  },
+  "after_style": {
+    "open-pool": 245370,
+    "claude-api": 20096,
+    "ali13k": 12205,
+    "prvsiyan": 5062
   },
   "complete_panels_open-pool": 932,
   "complete_panels_prvsiyan": 100,
   "left_out_same_prompt_id_as_val": 3484,
   "external_train": {
-    "rows": 243349,
+    "rows": 275649,
     "by_source": {
       "open-pool": 239186,
-      "prvsiyan": 4163
+      "claude-api": 20096,
+      "ali13k": 12205,
+      "prvsiyan": 4162
     },
     "by_model": {
-      "claude-fable-5": 12740,
-      "claude-opus-4-6": 12764,
-      "claude-opus-4-8": 13778,
-      "claude-opus-5": 11462,
-      "claude-sonnet-5": 15633,
-      "gemini-3.1-pro-preview": 10532,
-      "gemini-3.6-flash": 18523,
-      "gemini-3.7-flash": 6745,
-      "gemini-3.8-flash": 26650,
-      "glm-5.3": 12326,
-      "glm-5.3-flash": 12615,
-      "gpt-5.5": 14154,
-      "gpt-5.6-luna": 18649,
-      "gpt-5.6-sol": 14551,
-      "gpt-5.6-terra": 15521,
-      "gpt-6-astra": 11778,
-      "kimi-k3": 10352,
-      "qwen3.8-max": 4576
+      "claude-fable-5": 18279,
+      "claude-opus-4-6": 17499,
+      "claude-opus-4-8": 18489,
+      "claude-opus-5": 13064,
+      "claude-sonnet-5": 20398,
+      "gemini-3.1-pro-preview": 10727,
+      "gemini-3.6-flash": 18686,
+      "gemini-3.7-flash": 7525,
+      "gemini-3.8-flash": 27499,
+      "glm-5.3": 12924,
+      "glm-5.3-flash": 13194,
+      "gpt-5.5": 14928,
+      "gpt-5.6-luna": 20423,
+      "gpt-5.6-sol": 16338,
+      "gpt-5.6-terra": 17306,
+      "gpt-6-astra": 12549,
+      "kimi-k3": 10794,
+      "qwen3.8-max": 5027
     },
-    "prompts": 35958,
-    "fingerprint": "a4bdc52452ad758c063585a56889903712a04ab8e769fc2ca498b7b71229fa0f"
+    "prompts": 42594,
+    "fingerprint": "00d817dde44923285ec5dffb319c19663428d399dde8239489bea56e3df2706c"
   },
   "external_val": {
     "rows": 3600,

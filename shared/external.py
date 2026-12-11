@@ -12,11 +12,20 @@ Sources (pinned versions, sha256-checked, no Kaggle login needed), in data/exter
   - prvsiyan/prvsiyans-extended-name-that-llm-dataset v13 (CC BY 4.0), split `new` only. Left out: `train_regen*`
     (answers to our prompts, held-out ones included), `new2` (incomplete, mostly Kaggle proxy, stronger em-dash
     drift), `new_kimi_nothink`, `pilot_range`, and `proxy_v1` (already in the pool).
+  - kaanefekeles/ntl-claude-api-generations v1 (CC0; source "claude-api"): 5 Claude models, Anthropic API, settings
+    tuned to match the host's texts. Bulk rows on new prompts only. Left out: `train_prompt_replay` (answers to our
+    prompts, held-out ones included) and the pilot rows (other settings).
+  - alisheryusufov/name-that-llm-13k-api-responses-with-provenance v1 (CC BY 4.0; source "ali13k"; credit the
+    publisher): 18 models on the publisher's own prompts. `gen_reasoning` = the requested effort ("max" -> "high").
+  Not downloaded separately: c0nn1e/ntl-gemini-37-38-flash-matched-pairs (CC BY-SA 4.0). The pool v20 already holds
+  all 6,836 of its clean pairs verbatim (`source_dataset` = that slug; checked 7 Dec 2026).
 
 Filters, in order (counts in shared/external_manifest.json):
   1. prvsiyan rows failing its quality funnel;
   2. texts identical to a competition passage or to an earlier row (exact match; prvsiyan's copy is kept);
-  3. em dashes for labels that use them in under 2% of D.train passages (the Gemini labels).
+  3. em dashes for labels that use them in under 2% of D.train passages (the Gemini labels);
+  4. style: texts with a line break or markdown (`**` or a leading `#` heading). Competition passages have neither.
+New sources come after the first two in every step, so the earlier rows, and the validation set, are unchanged.
 Kept on purpose: pool rows generated through Kaggle's Benchmarks proxy after the hosts said (28 Oct 2026) that its quota
 is not meant for training data. They are in a public dataset, and the hosts allow training on public datasets.
 `late_proxy` marks them; drop with `df[~df["late_proxy"]]`.
@@ -49,9 +58,12 @@ API = "https://www.kaggle.com/api/v1/datasets/download"
 
 # local path -> (dataset, version, file, sha256)
 POOL, PRV = "crtproduction/name-that-llm-open-pool", "prvsiyan/prvsiyans-extended-name-that-llm-dataset"
+CLA, ALI = "kaanefekeles/ntl-claude-api-generations", "alisheryusufov/name-that-llm-13k-api-responses-with-provenance"
 FILES = {
     "open-pool-v20/ntl_open_pool.parquet": (POOL, 20, "135ab360b3791ac776d051f2705d516d77bf98c6ebe792041ca601a4a76780ec"),
     "prvsiyan-v13/passages.csv": (PRV, 13, "09bc4f4e3c09f32dacee2093666327a4ffb4ae080c5a017c4c0a8c04df43ebe9"),
+    "claude-api-v1/claude_generations.parquet": (CLA, 1, "2bb0da4035b3ef26d518c130fc2f8e8b8661ba36cd4c77094e93403f7d3f2429"),
+    "ali13k-v1/train.csv": (ALI, 1, "83416cf6f88ce641e9f48fc3c606727d2690feb381fe0997ebccd230599f2069"),
 }
 
 SEED = 42
@@ -68,7 +80,10 @@ def fetch() -> None:
             url = f"{API}/{slug}/{dest.name}?datasetVersionNumber={version}"
             print(f"downloading {slug} v{version}: {dest.name}")
             tmp = dest.with_suffix(dest.suffix + ".part")
-            urllib.request.urlretrieve(url, tmp)
+            # Kaggle answers 404 to urllib's default user agent (checked 7 Dec 2026); any other name works
+            req = urllib.request.Request(url, headers={"User-Agent": "dataset-fetch/1.0"})
+            with urllib.request.urlopen(req) as r, open(tmp, "wb") as f:
+                f.write(r.read())
             tmp.rename(dest)
         got = hashlib.sha256(dest.read_bytes()).hexdigest()
         if got != sha:
@@ -79,8 +94,11 @@ def fetch() -> None:
 def _read_sources(counts: dict) -> pd.DataFrame:
     P = pd.read_parquet(EXT_DIR / "open-pool-v20/ntl_open_pool.parquet")
     Q = pd.read_csv(EXT_DIR / "prvsiyan-v13/passages.csv", low_memory=False)
-    counts["raw"] = {"open-pool": len(P), "prvsiyan": len(Q)}
+    C = pd.read_parquet(EXT_DIR / "claude-api-v1/claude_generations.parquet")
+    A = pd.read_csv(EXT_DIR / "ali13k-v1/train.csv", low_memory=False)
+    counts["raw"] = {"open-pool": len(P), "prvsiyan": len(Q), "claude-api": len(C), "ali13k": len(A)}
     Q = Q[(Q["split"] == "new") & Q["passes_funnel"].astype(bool)]
+    C = C[(C["prompt_type"] == "new_prompt") & (C["stage"] == "bulk")]
     pool = pd.DataFrame({
         "id": P["id"], "prompt_id": P["prompt_canon"].fillna(""), "text": P["text"], "model": P["model"],
         "source": "open-pool", "source_dataset": P["source_dataset"], "license": P["source_license"],
@@ -92,7 +110,18 @@ def _read_sources(counts: dict) -> pd.DataFrame:
         "source": "prvsiyan", "source_dataset": PRV, "license": "CC BY 4.0",
         "gen_reasoning": "default", "kaggle_proxy": Q["provider_route"] == "kaggle_proxy", "late_proxy": False,  # `new` was made on 17-18 Oct
     })
-    return pd.concat([prv, pool], ignore_index=True)[COLUMNS]  # prvsiyan first: its copy of a duplicate is kept
+    cla = pd.DataFrame({
+        "id": "cla_" + C["id"].astype(str), "prompt_id": "cla_" + C["prompt_id"], "text": C["text"], "model": C["model"],
+        "source": "claude-api", "source_dataset": CLA, "license": "CC0 1.0", "gen_reasoning": C["api_settings"],
+        "kaggle_proxy": False, "late_proxy": False,
+    })
+    ali = pd.DataFrame({
+        "id": "ali_" + A["id"].astype(str), "prompt_id": "ali_" + A["prompt_id"], "text": A["text"], "model": A["model"],
+        "source": "ali13k", "source_dataset": ALI, "license": "CC BY 4.0",
+        "gen_reasoning": A["requested_effort"].replace({"max": "high"}), "kaggle_proxy": False, "late_proxy": False,
+    })
+    # prvsiyan first: its copy of a duplicate is kept; new sources last, so earlier rows are unchanged
+    return pd.concat([prv, pool, cla, ali], ignore_index=True)[COLUMNS]
 
 
 def build() -> dict:
@@ -110,6 +139,9 @@ def build() -> dict:
     X = X[~(X["model"].isin(no_dash) & X["text"].str.contains("—"))]
     counts["labels_without_em_dash"] = no_dash
     note("after_em_dash")
+
+    X = X[~X["text"].str.contains(r"\n|\*\*|^#{1,6}\s", regex=True)]
+    note("after_style")
 
     val_parts = []
     for source, n_max in N_VAL_PROMPTS.items():
