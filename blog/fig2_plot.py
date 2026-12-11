@@ -1,4 +1,4 @@
-"""Fig 2: where each embedding's variance goes (eta-squared). Topic = prompt, author = model.
+"""Fig 3: where each embedding's variance goes (eta-squared). Topic = prompt, author = model.
 Transformer embeddings: standardised per dimension, as the classifier sees them (fig2_eta.py).
 fastText: part 2 notebook (cesare_word_embeddings.ipynb, step 2.3), mean of all tokens, ft-crawl."""
 
@@ -73,7 +73,7 @@ finish(
     base=30,
     title="General-purpose embeddings mostly encode the prompt; the author barely shows",
     subtitle="Share of each embedding's variance explained by the prompt (topic) and by the model (author)",
-    caption="Figure 2. Variance by topic and author: η² is the share of the variance explained by the group means, "
+    caption="Figure 3. Variance by topic and author: η² is the share of the variance explained by the group means, "
     "summed over dimensions, on 2,159 training texts and 120 prompts. By chance alone, 120 prompt groups would "
     "explain 5.5% and 18 author groups 0.8%. Pale: everything else (the prompt-author interaction and noise). "
     "Transformer embeddings are standardised per dimension, as the classifier sees them; fastText as in our "

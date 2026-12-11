@@ -13,6 +13,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.transforms import Bbox
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("_eda", ROOT / "part1" / "eda.py")
@@ -28,6 +29,9 @@ ACCENT = PURPLES(0.82)  # author share, prompt-centred
 ACCENT_LIGHT = PURPLES(0.35)  # topic share
 BLANK = PURPLES(0.06)  # the heatmap's empty cell: "everything else"
 RAW = "#a3a3a3"  # raw embedding
+
+# Model families: the names and colours of the EDA figures (tab10 over the sorted names)
+FAMILY_PALETTE = _eda.make_palette(["Anthropic", "GLM", "Google", "Kimi", "OpenAI", "Qwen"])
 
 plt.rcParams.update(
     {
@@ -56,8 +60,24 @@ def finish(fig, ax, path, *, title, subtitle, caption, base):
 
     ``base``: points between the axes top and the subtitle, enough
     to clear anything drawn above the axes. Everything else must be drawn on ``ax`` (not ``fig``),
-    so the text is measured and wrapped against it.
+    so the text is measured and wrapped against it. ``ax`` may be a list of panels: the text is then
+    measured against all of them together.
     """
     fig.tight_layout()
+    if not isinstance(ax, plt.Axes):
+        ax = _frame(fig, ax)
     _eda._doc_text(fig, ax, title, subtitle, caption, base=base)
     fig.savefig(path, dpi=200, bbox_inches="tight")
+
+
+def _frame(fig, axes):
+    """An invisible axes covering every panel with its labels, titles and legend, so the doc text is
+    measured and placed against the whole figure body."""
+    r = fig.canvas.get_renderer()
+    boxes = [a.get_tightbbox(r) for a in axes] + [
+        a.get_legend().get_window_extent(r) for a in axes if a.get_legend()
+    ]
+    bb = Bbox.union(boxes).transformed(fig.transFigure.inverted())
+    frame = fig.add_axes(bb.bounds)
+    frame.set_axis_off()
+    return frame

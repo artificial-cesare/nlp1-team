@@ -1,4 +1,4 @@
-"""Fig 4: balanced accuracy against the number of same-prompt texts available to centre a test text."""
+"""Fig 6: balanced accuracy against the number of same-prompt texts available to centre a test text."""
 
 from pathlib import Path
 
@@ -64,7 +64,7 @@ finish(
     base=12,
     title="Centring only pays off with at least 3 texts per prompt",
     subtitle="Balanced accuracy when each test text is centred with the mean of itself and m−1 same-prompt texts",
-    caption="Figure 4. Texts per prompt: Qwen3-0.6B-Base layer 14, logistic regression trained on fully centred "
+    caption="Figure 6. Texts per prompt: Qwen3-0.6B-Base layer 14, logistic regression trained on fully centred "
     "folds; the m−1 same-prompt texts are drawn at random 3 times. Mean over the 5 prompt-grouped folds of "
     "CV repeat 0; bands show the fold range. With 1 text, centring leaves a zero vector.",
 )

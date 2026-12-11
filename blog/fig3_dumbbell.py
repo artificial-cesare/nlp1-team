@@ -1,4 +1,4 @@
-"""Fig 3: balanced accuracy before -> after prompt-centring, per representation (50 prompt-grouped folds).
+"""Fig 5: balanced accuracy before -> after prompt-centring, per representation (50 prompt-grouped folds).
 Gain and its 95% interval come from the Bayesian correlated t-test used in the repo (shared/eval_harness.py).
 """
 
@@ -129,6 +129,6 @@ finish(
     title="Subtracting the prompt helps every representation by 8 to 15 points",
     subtitle="Balanced accuracy of logistic regression on each embedding, mean over 50 prompt-grouped folds; "
     "whiskers ±1 SD across folds",
-    caption="Figure 3. Centring gains: Gain and 95% interval from a Bayesian correlated t-test on the 50 paired folds "
+    caption="Figure 5. Centring gains: Gain and 95% interval from a Bayesian correlated t-test on the 50 paired folds "
     "(Benavoli et al. 2017). P(gain > 1 pp) = 1.00 for all five representations.",
 )
