@@ -32,6 +32,10 @@ Many tricks for removing topic exist in the literature, such as masking topic wo
 
 ${\tilde{x}}_{i}={x}_{i}-\frac{1}{|{P}_{i}|}\sum\limits_{j\in {P}_{i}}^{}{x}_{j}$
 
+$$
+\tilde{x}_i = x_i - \frac{1}{|P_i|} \sum_{j \in P_i} x_j
+$$
+
 where ${P}_{i}$ is the set of answers to the same prompt as text $i$. This removes the topic, and anything else all 18 models share. What is left is how this author differs from the others on the same prompt. Centring uses prompt IDs only, never author labels, so no label information leaks into the test folds. Figure 4 shows the result in a UMAP projection \[18\]: before centring, texts cluster by prompt; after, by model family.
 
 ![Figure 4. UMAP before and after centring](figures/fig4_centring_embeddings.png)
