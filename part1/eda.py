@@ -21,6 +21,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from matplotlib.font_manager import FontProperties
+from matplotlib.lines import Line2D
+from matplotlib.patches import FancyBboxPatch, Polygon
+from matplotlib.text import Annotation
+from matplotlib.transforms import Bbox
+from scipy.spatial import ConvexHull
 from scipy.stats import friedmanchisquare
 
 _STAT_LABELS = {
@@ -86,8 +92,9 @@ def make_palette(values, cmap: str | None = None) -> dict:
     return dict(zip(levels, colours))
 
 
-def _finish(fig, save_path, show: bool) -> None:
-    sns.despine(fig=fig)
+def _finish(fig, save_path, show: bool, despine: bool = True) -> None:
+    if despine:
+        sns.despine(fig=fig)
     fig.tight_layout()
     if save_path is not None:
         save_path = Path(save_path)
@@ -100,6 +107,94 @@ def _finish(fig, save_path, show: bool) -> None:
 def _place_legend(ax, n_levels: int, outside_after: int = 8) -> None:
     if ax.get_legend() is not None and n_levels > outside_after:
         sns.move_legend(ax, "upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+
+
+# Publication ("blog") style shared by plot_model_profiles and plot_model_heatmap_wide
+_INK, _INK_MUTED, _RULE = "#191919", "#666666", "#c2c2c2"
+_BLOG_RC = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Inter", "Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"],
+}
+
+
+# Google Docs shrinks a wide image to the page's text width (6.5 in: Letter, 1 in margins), so
+# text of size p in a figure saved w inches wide shows at p * 6.5 / w points. Title, subtitle and
+# caption are sized from each figure's width, so they show at DOC_PT in the doc in every figure.
+DOC_WIDTH_IN = 6.5
+DOC_PT = {"title": 10.4, "subtitle": 8.8, "caption": 8.0}
+
+
+def _wrap(text: str, prop: FontProperties, max_px: float, renderer) -> str:
+    """Greedy word wrap so no line is wider than ``max_px`` pixels."""
+    lines = []
+    for para in text.split("\n"):
+        cur = ""
+        for word in para.split():
+            trial = f"{cur} {word}" if cur else word
+            if (
+                cur
+                and renderer.get_text_width_height_descent(trial, prop, ismath=False)[0] > max_px
+            ):
+                lines.append(cur)
+                cur = word
+            else:
+                cur = trial
+        lines.append(cur)
+    return "\n".join(lines)
+
+
+def _doc_text(
+    fig, ax, title: str | None, subtitle: str | None, caption: str | None, base: float
+) -> None:
+    """Bold title over a grey subtitle, ``base`` points above ``ax`` and left-aligned with it, and a
+    grey caption under everything drawn on ``ax``, all at :data:`DOC_PT` once the saved figure is
+    scaled to :data:`DOC_WIDTH_IN`. Each is wrapped to the plot's width so it never widens the
+    figure (which would shrink it in the doc). Call once the layout is final.
+
+    They are figure artists, not axes ones, so the plot's bbox they are measured and anchored
+    against does not include them.
+    """
+    renderer = fig.canvas.get_renderer()
+    body = ax.get_tightbbox(renderer)  # everything on ax: ticks, axis labels, legend, ...
+    axes_box = ax.get_window_extent(renderer)
+    saved_w = body.width / fig.dpi + 2 * plt.rcParams["savefig.pad_inches"]
+    k = saved_w / DOC_WIDTH_IN  # figure points per doc point
+
+    def place(text, role, xy, xycoords, offset, va, max_px, color, weight="normal"):
+        size = DOC_PT[role] * k
+        text = _wrap(text, FontProperties(size=size, weight=weight), max_px, renderer)
+        ann = Annotation(
+            text,
+            xy,
+            xycoords=xycoords,
+            xytext=(0, offset),
+            textcoords="offset points",
+            fontsize=size,
+            fontweight=weight,
+            color=color,
+            va=va,
+        )
+        fig.add_artist(ann)
+        return ann.get_window_extent(renderer).height * 72 / fig.dpi  # height in points
+
+    header_px = body.x1 - axes_box.x0
+    top = base
+    if subtitle:
+        top += place(subtitle, "subtitle", (0, 1), ax, top, "bottom", header_px, _INK_MUTED)
+        top += 0.4 * DOC_PT["subtitle"] * k
+    if title:
+        place(title, "title", (0, 1), ax, top, "bottom", header_px, _INK, weight="bold")
+    if caption:
+        place(
+            caption,
+            "caption",
+            (0, 0),
+            ax.get_tightbbox,
+            -0.8 * DOC_PT["caption"] * k,
+            "top",
+            body.width,
+            _INK_MUTED,
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -768,6 +863,121 @@ def plot_model_heatmap(
         fig.savefig(save_path, dpi=200, bbox_inches="tight")
     if show:
         plt.show()
+    return ax
+
+
+def plot_model_heatmap_wide(
+    table: pd.DataFrame,
+    *,
+    row_labels: dict[str, str] | None = None,
+    palette: dict | None = None,
+    vmin: float = 0.0,
+    vmax: float = 1.0,
+    fmt: str = "{:.0%}",
+    cmap: str = "Purples",
+    title: str | None = None,
+    subtitle: str | None = None,
+    caption: str | None = None,
+    save_path: str | Path | None = None,
+    figsize: tuple[float, float] | None = None,
+    show: bool = True,
+):
+    """Publication-style heatmap of a (family, model) x feature table, laid on
+    its side: one column per model, grouped by family under a coloured family
+    header, one row per feature. Values near zero are left blank so the cells
+    that matter stand out; the colour scale runs from ``vmin`` to ``vmax``.
+    ``caption`` is set in grey below the model labels.
+    """
+    t = table.copy()
+    families = t.index.get_level_values(0)
+    palette = palette or make_palette(families)
+    colormap = plt.get_cmap(cmap)
+    gap = 0.45  # extra space between family groups, in cells
+
+    # Column positions: consecutive within a family, a gap between families
+    xs, x, prev = [], 0.0, None
+    for fam in families:
+        if prev is not None and fam != prev:
+            x += gap
+        xs.append(x)
+        x += 1
+        prev = fam
+    xs = np.array(xs)
+    n_rows = t.shape[1]
+
+    with plt.rc_context(_BLOG_RC):
+        w = figsize or (0.52 * (xs[-1] + 1) + 2.2, 0.52 * n_rows + 3.0)
+        fig, ax = plt.subplots(figsize=w)
+        inset = 0.05
+        for j, xj in enumerate(xs):
+            for i in range(n_rows):
+                v = t.iat[j, i]
+                c = float(np.clip((v - vmin) / (vmax - vmin), 0, 1))
+                ax.add_patch(
+                    FancyBboxPatch(
+                        (xj - 0.5 + inset, i - 0.5 + inset),
+                        1 - 2 * inset,
+                        1 - 2 * inset,
+                        boxstyle="round,pad=0,rounding_size=0.1",
+                        facecolor=colormap(0.06 + 0.94 * c),
+                        lw=0,
+                    )
+                )
+                if abs(v) >= 0.005:
+                    ax.text(
+                        xj,
+                        i,
+                        fmt.format(v),
+                        ha="center",
+                        va="center",
+                        fontsize=8.5,
+                        color="white" if c > 0.55 else _INK,
+                    )
+
+        # Family headers: a coloured rule over each group with the name above it
+        for fam in dict.fromkeys(families):
+            fx = xs[np.asarray(families == fam)]
+            ax.plot(
+                [fx.min() - 0.5 + inset, fx.max() + 0.5 - inset],
+                [-0.68, -0.68],
+                color=palette[fam],
+                lw=2.5,
+                solid_capstyle="round",
+                clip_on=False,
+            )
+            ax.text(
+                fx.mean(),
+                -0.82,
+                fam,
+                ha="center",
+                va="bottom",
+                fontsize=9.5,
+                color=_INK,
+                clip_on=False,
+            )
+
+        ax.set_xlim(xs[0] - 0.55, xs[-1] + 0.55)
+        ax.set_ylim(n_rows - 0.5, -0.5)
+        ax.set_aspect("equal")
+        ax.set_xticks(
+            xs,
+            t.index.get_level_values(-1),
+            rotation=40,
+            ha="right",
+            rotation_mode="anchor",
+            fontsize=9,
+            color=_INK,
+        )
+        cols = [str(c) for c in t.columns]
+        ax.set_yticks(
+            range(n_rows), [(row_labels or {}).get(c, c) for c in cols], fontsize=10, color=_INK
+        )
+        ax.tick_params(length=0, pad=4)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+        fig.tight_layout()
+        _doc_text(fig, ax, title, subtitle, caption, base=34)
+        _finish(fig, save_path, show, despine=False)
     return ax
 
 
@@ -1487,41 +1697,164 @@ def plot_model_profiles(
     x: str = "PC1",
     y: str = "PC2",
     title: str | None = None,
+    subtitle: str | None = None,
+    caption: str | None = None,
     save_path: str | Path | None = None,
-    figsize: tuple[float, float] = (8, 6.5),
+    figsize: tuple[float, float] = (9, 7),
     show: bool = True,
 ):
-    """Scatter of models on two principal components of :func:`model_profile_pca`."""
+    """Scatter of models on two principal components of :func:`model_profile_pca`.
+
+    Styled for publication: each family with two or more models gets a soft
+    shaded region (padded convex hull), both axes share one scale (PCA units
+    are comparable, so distances read correctly), and model names are placed
+    so they do not collide. ``caption`` is set in grey below the x-axis label.
+    """
+    ink, ink_muted, rule = _INK, _INK_MUTED, _RULE
+    marker_size = 70
     scores = pca["scores"]
-    fams = scores.index.map(model_to_family)
-    palette = palette or make_palette(fams)
-    fig, ax = plt.subplots(figsize=figsize)
-    sns.scatterplot(
-        x=scores[x],
-        y=scores[y],
-        hue=fams,
-        hue_order=list(palette),
-        palette=palette,
-        s=80,
-        ax=ax,
-    )
-    # Label below the point instead of above when another point is close (avoids overlaps)
     xy = scores[[x, y]]
-    span = (xy.max() - xy.min()).replace(0, 1).to_numpy()
-    placed: list[np.ndarray] = []
-    for m, (px, py) in xy.sort_values(y, ascending=False).iterrows():
-        p = np.array([px, py]) / span
-        crowded = any(np.all(np.abs(p - q) < [0.15, 0.05]) for q in placed)
-        offset = (4, -11) if crowded else (4, 4)
-        ax.annotate(m, (px, py), xytext=offset, textcoords="offset points", fontsize=7)
-        placed.append(p)
-    ex = pca["explained"]
-    ax.set_xlabel(f"{x} ({ex[x]:.0%} of variance)")
-    ax.set_ylabel(f"{y} ({ex[y]:.0%} of variance)")
-    ax.axhline(0, color="grey", lw=0.5)
-    ax.axvline(0, color="grey", lw=0.5)
-    if title:
-        ax.set_title(title)
-    sns.move_legend(ax, "upper left", bbox_to_anchor=(1.01, 1), frameon=False, title="family")
-    _finish(fig, save_path, show)
+    fams = pd.Series(scores.index.map(model_to_family), index=scores.index)
+    palette = palette or make_palette(fams)
+
+    with plt.rc_context(_BLOG_RC):
+        fig, ax = plt.subplots(figsize=figsize)
+        ax.set_aspect("equal", adjustable="box")
+
+        # Family regions: hull of a small circle around every member, so the
+        # region has rounded corners and two-model families get a capsule
+        r = 0.045 * float((xy.max() - xy.min()).max())
+        circle = (
+            r * np.c_[np.cos(np.linspace(0, 2 * np.pi, 24)), np.sin(np.linspace(0, 2 * np.pi, 24))]
+        )
+        for fam, members in xy.groupby(fams):
+            if len(members) < 2:
+                continue
+            cloud = (members.to_numpy()[:, None, :] + circle[None]).reshape(-1, 2)
+            hull = cloud[ConvexHull(cloud).vertices]
+            colour = palette[fam]
+            ax.add_patch(Polygon(hull, closed=True, facecolor=colour, alpha=0.12, lw=0, zorder=1))
+            ax.add_patch(
+                Polygon(
+                    hull, closed=True, fill=False, edgecolor=colour, alpha=0.45, lw=0.8, zorder=1
+                )
+            )
+
+        for fam in palette:
+            pts = xy[fams == fam]
+            if pts.empty:
+                continue
+            ax.scatter(
+                pts[x],
+                pts[y],
+                s=marker_size,
+                color=palette[fam],
+                edgecolor="white",
+                linewidth=1.2,
+                zorder=3,
+            )
+
+        ex = pca["explained"]
+        ax.set_xlabel(f"{x}  ·  {ex[x]:.0%} of variance", color=ink_muted, fontsize=10, labelpad=8)
+        ax.set_ylabel(f"{y}  ·  {ex[y]:.0%} of variance", color=ink_muted, fontsize=10, labelpad=8)
+        ax.axhline(0, color=rule, lw=0.8, ls=(0, (4, 3)), zorder=0)
+        ax.axvline(0, color=rule, lw=0.8, ls=(0, (4, 3)), zorder=0)
+        ax.tick_params(colors=ink_muted, labelsize=9, length=3)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color(rule)
+        ax.margins(0.06)
+
+        # Header above the axes, stacked bottom-up: legend, subtitle, title
+        present = [f for f in palette if (fams == f).any()]
+        handles = [
+            Line2D(
+                [], [], ls="", marker="o", ms=8, color=palette[f], markeredgecolor="white", label=f
+            )
+            for f in present
+        ]
+        ax.legend(
+            handles=handles,
+            loc="lower left",
+            bbox_to_anchor=(0, 1.01),
+            ncol=len(handles),
+            frameon=False,
+            fontsize=9,
+            labelcolor=ink,
+            handletextpad=0.2,
+            columnspacing=1.2,
+            borderaxespad=0,
+            borderpad=0,
+        )
+
+        # Fix the layout before placing labels: placement works in pixels
+        sns.despine(fig=fig)
+        fig.tight_layout()
+        _place_point_labels(ax, xy, marker_size, fontsize=8, color=ink)
+        _doc_text(fig, ax, title, subtitle, caption, base=26)
+        _finish(fig, save_path, show)
     return ax
+
+
+def _place_point_labels(
+    ax, xy: pd.DataFrame, marker_size: float, *, fontsize: float, color: str
+) -> None:
+    """Greedy label placement: try a few spots around each point, keep the
+    first that stays inside the axes, overlaps no earlier label and keeps a
+    margin from every *other* marker (so a label never sits closer to a
+    neighbour than to its own point). Falls back to the first spot."""
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    pix = dict(zip(xy.index, ax.transData.transform(xy.to_numpy())))
+    rad = 2.5 * (np.sqrt(marker_size) / 2 * fig.dpi / 72)  # marker radius plus a margin, in pixels
+    zones = {
+        m: Bbox.from_extents(px - rad, py - rad, px + rad, py + rad) for m, (px, py) in pix.items()
+    }
+    spots = [  # (dx, dy) in points, ha, va
+        ((6, 2), "left", "bottom"),
+        ((6, -2), "left", "top"),
+        ((-6, 2), "right", "bottom"),
+        ((-6, -2), "right", "top"),
+        ((0, 7), "center", "bottom"),
+        ((0, -7), "center", "top"),
+    ]
+    frame = ax.get_window_extent(renderer)
+    labels: list[Bbox] = []
+    for name, (px, py) in xy.sort_values(xy.columns[1], ascending=False).iterrows():
+        others = [z for m, z in zones.items() if m != name]
+        chosen = spots[0]
+        for spot in spots:
+            offset, ha, va = spot
+            t = ax.annotate(
+                name,
+                (px, py),
+                xytext=offset,
+                textcoords="offset points",
+                ha=ha,
+                va=va,
+                fontsize=fontsize,
+            )
+            box = t.get_window_extent(renderer).expanded(1.04, 1.1)
+            t.remove()
+            inside = (
+                frame.x0 <= box.x0
+                and box.x1 <= frame.x1
+                and frame.y0 <= box.y0
+                and box.y1 <= frame.y1
+            )
+            if inside and not any(box.overlaps(b) for b in labels + others):
+                chosen = spot
+                break
+        offset, ha, va = chosen
+        t = ax.annotate(
+            name,
+            (px, py),
+            xytext=offset,
+            textcoords="offset points",
+            ha=ha,
+            va=va,
+            fontsize=fontsize,
+            color=color,
+            zorder=4,
+        )
+        labels.append(t.get_window_extent(renderer).expanded(1.04, 1.1))
