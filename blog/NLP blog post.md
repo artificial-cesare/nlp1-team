@@ -30,8 +30,6 @@ Learned embeddings beat the hand-crafted features baseline, but we were still no
 
 Many tricks for removing topic exist in the literature, such as masking topic words \[16\] or training style embeddings that ignore content \[17\]. But each adds its own assumptions about where the topic lives and if it failed we couldn't tell whether our intuition was wrong or we just made the wrong assumptions. Our dataset offered something simpler. Every prompt is answered by all 18 models, so the average of their 18 embeddings is a decent estimate of "this prompt's topic". We subtract it from each answer:
 
-${\tilde{x}}_{i}={x}_{i}-\frac{1}{|{P}_{i}|}\sum\limits_{j\in {P}_{i}}^{}{x}_{j}$
-
 $$
 \tilde{x}_i = x_i - \frac{1}{|P_i|} \sum_{j \in P_i} x_j
 $$
