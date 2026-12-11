@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 from matplotlib.transforms import Bbox
 
 ROOT = Path(__file__).resolve().parents[1]
+FIG_DIR = ROOT / "blog" / "figures"  # the PNGs the blog post links to
 _spec = importlib.util.spec_from_file_location("_eda", ROOT / "part1" / "eda.py")
 _eda = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_eda)
@@ -32,6 +33,8 @@ RAW = "#a3a3a3"  # raw embedding
 
 # Model families: the names and colours of the EDA figures (tab10 over the sorted names)
 FAMILY_PALETTE = _eda.make_palette(["Anthropic", "GLM", "Google", "Kimi", "OpenAI", "Qwen"])
+# shared.data.family() gives the model prefix family; the figures name the lab instead
+FAMILY_NAME = {"GPT": "OpenAI", "Claude": "Anthropic", "Gemini": "Google", "GLM": "GLM", "Qwen": "Qwen", "Kimi": "Kimi"}
 
 plt.rcParams.update(
     {

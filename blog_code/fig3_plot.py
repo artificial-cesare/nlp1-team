@@ -1,5 +1,5 @@
 """Fig 3: where each embedding's variance goes (eta-squared). Topic = prompt, author = model.
-Transformer embeddings: standardised per dimension, as the classifier sees them (fig2_eta.py).
+Transformer embeddings: standardised per dimension, as the classifier sees them (fig3_eta.py).
 fastText: part 2 notebook (cesare_word_embeddings.ipynb, step 2.3), mean of all tokens, ft-crawl."""
 
 from pathlib import Path
@@ -7,10 +7,10 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import matplotlib.ticker
 import pandas as pd
-from style import ACCENT, ACCENT_LIGHT, BLANK, INK, INK_MUTED, finish
+from style import ACCENT, ACCENT_LIGHT, BLANK, FIG_DIR, INK, INK_MUTED, finish
 
 HERE = Path(__file__).resolve().parent
-E = pd.read_csv(HERE / "fig2_eta2.csv")
+E = pd.read_csv(HERE / "fig3_eta2.csv")
 E = E[E.scale == "standardised"].set_index("embedding")
 rows = [
     (n, E.loc[n, "prompt"], E.loc[n, "model"], E.loc[n, "model_after_centring"]) for n in E.index
@@ -69,7 +69,7 @@ ax.tick_params(axis="y", length=0)
 finish(
     fig,
     ax,
-    HERE / "fig2_variance_topic_vs_author.png",
+    FIG_DIR / "fig3_variance_topic_vs_author.png",
     base=30,
     title="General-purpose embeddings mostly encode the prompt; the author barely shows",
     subtitle="Share of each embedding's variance explained by the prompt (topic) and by the model (author)",

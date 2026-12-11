@@ -17,13 +17,14 @@ once per draw. 3 draws; mean over the folds. Band: fold range for 5 folds, 10th-
 of one text is centred to the zero vector (no fallback), as in the original figure.
 
 Run from the repo root:
-    python blog/centring_group_size.py [--repeats 10] [--notebook-cache [DIR]] [--plot-only]
+    python blog_code/fig6_texts_per_prompt.py [--repeats 10] [--notebook-cache [DIR]] [--plot-only]
 Embeddings: by default part 3's (part3/data/emb/train.npy, computed on CPU) plus Qwen3-Embedding vectors computed
 here on the first run (about 15-20 min, cached in cache/blog_plots/). These differ slightly from the notebook's
 (other hardware and batching; bfloat16), so the 18-text points land about 0.1-0.2 pp off its CV scores.
 --notebook-cache reads the notebook's own cached arrays instead (step 5 of part1/neural_project.ipynb), which
-makes the 18-text points the notebook's CV scores; the script prints that check.
-Then about 25 s per fold, folds in parallel. Writes centring_group_size[_50folds][_notebook-emb].png and .csv,
+makes the 18-text points the notebook's CV scores to within 0.1 pp (a C tie in one fold; blog_code/README.md);
+the script prints that check.
+Then about 25 s per fold, folds in parallel. Writes fig6_texts_per_prompt[_50folds][_notebook-emb].png and .csv,
 plus _recovery.csv: per fold, how well clustering the whole validation fold recovers its prompts (clusters,
 prompts split, clusters mixing prompts, ARI), summarised in the printout. --plot-only redraws from the CSVs.
 """
@@ -203,17 +204,18 @@ def summarise(res):
 
 
 def out_path(repeats, suffix, notebook=False):
-    """centring_group_size.png for repeat 0 only (the original figure), centring_group_size_50folds.png for 10;
-    _notebook-emb when the embeddings come from the notebook's cache."""
+    """fig6_texts_per_prompt.png for repeat 0 only, fig6_texts_per_prompt_50folds.png for 10 (the blog run, with
+    --notebook-cache, goes to blog/figures/ instead: see plot); _notebook-emb when the embeddings come from the
+    notebook's cache."""
     tag = ("" if repeats == 1 else f"_{repeats * H.N_SPLITS}folds") + ("_notebook-emb" if notebook else "")
     return OUT.with_name(OUT.name + tag + suffix)
 
 
 def plot(s, repeats, notebook=False):
-    """In the shared blog style (blog/style.py), laid out like fig4_plot.py: the accent purple for the true prompt
-    ids, a light blue for the clustered prompts."""
+    """In the shared blog style (blog_code/style.py): the accent purple for the true prompt ids, a light blue for the
+    clustered prompts."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from style import ACCENT, DASH, INK_MUTED, RAW, RULE, finish
+    from style import ACCENT, DASH, FIG_DIR, INK_MUTED, RAW, RULE, finish
 
     # the lightest sky blue 15+ ΔE from both the accent and the raw grey (dataviz palette validator); its labels use
     # a darker blue, since the line colour is below 4.5:1 contrast for text
@@ -232,7 +234,7 @@ def plot(s, repeats, notebook=False):
 
     # one band only: the two fold ranges almost coincide, and overlapping bands mix into a muddy colour
     ax.fill_between(ids.index, ids["lo"], ids["hi"], color=ACCENT, alpha=0.15, lw=0)
-    # both lines use the dots of fig4_plot.py (filled, white outline); clustered first, so the accent sits on top
+    # both lines use filled dots with a white outline; clustered first, so the accent sits on top
     dots = dict(ms=6.5, markeredgecolor="white", markeredgewidth=1.2)
     ax.plot(clu.index, clu["mean"], "-o", color=cluster, lw=1.6, **dots)
     ax.plot(ids.index, ids["mean"], "-o", color=ACCENT, lw=2, **dots)
@@ -256,7 +258,9 @@ def plot(s, repeats, notebook=False):
     ax.set_ylabel("Balanced accuracy")
 
     gap = (ids["mean"] - clu["mean"]).loc[2:].max()
-    path = out_path(repeats, ".png", notebook)
+    # the post shows the 50-fold run on the notebook embeddings; other runs stay next to the code
+    blog_run = (repeats, notebook) == (10, True)
+    path = FIG_DIR / "fig6_texts_per_prompt.png" if blog_run else out_path(repeats, ".png", notebook)
     finish(fig, ax, path, base=12, title=TITLE, caption=caption(repeats),
            subtitle=f"Clustering the prompts instead of reading their ids costs at most {gap * 100:.1f} points "
                     "of balanced accuracy")
@@ -267,7 +271,7 @@ TITLE = "Centring only pays off with at least 3 texts per prompt"
 
 
 def caption(repeats):
-    """Same length and shape as the other blog captions (fig4_plot.py's in particular)."""
+    """Same length and shape as the other blog captions (fig5_centring_gains.py's in particular)."""
     if repeats == 1:
         folds = "Mean over the 5 prompt-grouped folds of CV repeat 0; the band shows the fold range."
     else:

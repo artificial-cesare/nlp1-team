@@ -9,7 +9,7 @@ import matplotlib.ticker
 import numpy as np
 import scipy.stats as st
 from matplotlib.lines import Line2D
-from style import ACCENT, DASH, INK, INK_MUTED, RAW, ROOT, RULE, finish
+from style import ACCENT, DASH, FIG_DIR, INK, INK_MUTED, RAW, ROOT, RULE, finish
 
 R = ROOT / "shared" / "results"
 ROWS = [
@@ -124,7 +124,7 @@ ax.legend(
 finish(
     fig,
     ax,
-    ROOT / "blog" / "fig3_centring_gains.png",
+    FIG_DIR / "fig5_centring_gains.png",
     base=26,
     title="Subtracting the prompt helps every representation by 8 to 15 points",
     subtitle="Balanced accuracy of logistic regression on each embedding, mean over 50 prompt-grouped folds; "

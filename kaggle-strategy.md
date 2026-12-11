@@ -158,7 +158,7 @@ A record of how we looked for new signals, written so it can become part of the 
 
 ### 11.1 Topic first: why centring worked, in one picture
 
-Before looking for new signals we checked what the embeddings already encode. `blog/centring_embeddings.png` (script `blog/centring_embeddings.py`) shows a UMAP map (a 2-D layout that keeps nearby points nearby) of the Qwen3-0.6B-Base layer-14 embeddings, before and after prompt-centring. Before centring, every passage sits on a small island with the other answers to the same prompt: 97% of each passage's 10 nearest neighbours answer the same prompt, and only 21% come from the same family. The prompt explains 63% of the embedding variance and the model 3%. After centring, the islands vanish and the points group by family (2% same prompt, 59% same family); Gemini separates cleanly. Topic drowns authorship until it is removed, which is why centring gave +14.5 pp in CV. It cannot be used on Kaggle's test (section 3), so the search below looks for signals that need no prompt groups.
+Before looking for new signals we checked what the embeddings already encode. `blog/figures/fig4_centring_embeddings.png` (script `blog_code/fig4_centring_embeddings.py`) shows a UMAP map (a 2-D layout that keeps nearby points nearby) of the Qwen3-0.6B-Base layer-14 embeddings, before and after prompt-centring. Before centring, every passage sits on a small island with the other answers to the same prompt: 97% of each passage's 10 nearest neighbours answer the same prompt, and only 21% come from the same family. The prompt explains 63% of the embedding variance and the model 3%. After centring, the islands vanish and the points group by family (2% same prompt, 59% same family); Gemini separates cleanly. Topic drowns authorship until it is removed, which is why centring gave +14.5 pp in CV. It cannot be used on Kaggle's test (section 3), so the search below looks for signals that need no prompt groups.
 
 ### 11.2 The EDA's features as a representation (part1/handcrafted_features.py)
 
@@ -229,7 +229,7 @@ uv run python -m kaggle_snellius.stack --members p1-base --hand --lm $F/openai--
 
 | File | What |
 |---|---|
-| `blog/centring_embeddings.py` | UMAP figure of 11.1 (`uv run --no-sync --with umap-learn python ...`) |
+| `blog_code/fig4_centring_embeddings.py` | UMAP figure of 11.1 (`uv run --no-sync --with umap-learn python ...`) |
 | `part1/handcrafted_features.py` | `eda_features` (23), `style_features` (6), `hand_features` (29), `sibling_accuracy`; the CV comparisons of 11.2-11.3 |
 | `kaggle_snellius/stack.py` | Stacks saved readers, hand features and likelihood features with one logistic regression |
 | `kaggle_snellius/frozen-configs.txt` | Lines 10-11: gpt-oss-20b and Gemma 4 12B |

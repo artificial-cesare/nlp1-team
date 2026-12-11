@@ -1,10 +1,10 @@
 """Figure: UMAP of Qwen3-0.6B-Base layer-14 embeddings before and after prompt-centring (part 1 notebook step 7b).
 
-    uv run --no-sync --with umap-learn python blog/centring_embeddings.py
+    uv run --no-sync --with umap-learn python blog_code/fig4_centring_embeddings.py
 
 umap-learn is not a project dependency, so `--with` adds it to a throwaway environment for this run only.
 Reads the cached mean-pooled embeddings of all 2,699 passages (cache/, written by neural_project.ipynb) and writes
-blog/centring_embeddings.png. Each column is standardised first, as in the logistic-regression
+blog/figures/fig4_centring_embeddings.png. Each column is standardised first, as in the logistic-regression
 pipeline: without it one dimension (SD 28 against a median of 0.2) fills the projection. The inset zooms in on one
 prompt's island to show that every family sits inside it.
 """
@@ -25,21 +25,13 @@ from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.transforms import ScaledTranslation  # noqa: E402
 from sklearn.decomposition import PCA  # noqa: E402
 from sklearn.neighbors import NearestNeighbors  # noqa: E402
-from style import FAMILY_PALETTE, INK, INK_MUTED, RULE, finish  # noqa: E402
+from style import FAMILY_NAME, FAMILY_PALETTE, FIG_DIR, INK, INK_MUTED, RULE, finish  # noqa: E402
 
 from shared.data import family, load_data  # noqa: E402
 from shared.prompt_groups import prompt_centre  # noqa: E402
 
 EMB = ROOT / "cache" / "Qwen--Qwen3-0.6B-Base_L14_mean_d5deeba2cd.npy"
-OUT = Path(__file__).resolve().parent / "centring_embeddings.png"
-FAMILY_NAME = {
-    "GPT": "OpenAI",
-    "Claude": "Anthropic",
-    "Gemini": "Google",
-    "GLM": "GLM",
-    "Qwen": "Qwen",
-    "Kimi": "Kimi",
-}
+OUT = FIG_DIR / "fig4_centring_embeddings.png"
 
 
 def standardise(X):

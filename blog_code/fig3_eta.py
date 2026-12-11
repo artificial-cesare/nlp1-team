@@ -27,4 +27,4 @@ for name, f in EMB.items():
 out = pd.DataFrame(rows)
 print(f"N={N}, prompts={len(set(P))}, chance prompt={(len(set(P))-1)/(N-1):.3f}, model={17/(N-1):.3f}")
 print(out.round(3).to_string())
-out.to_csv(Path(__file__).resolve().parent / "fig2_eta2.csv", index=False)
+out.to_csv(Path(__file__).resolve().parent / "fig3_eta2.csv", index=False)
