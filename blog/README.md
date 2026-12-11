@@ -10,4 +10,6 @@ All plot scripts import `blog/style.py`, which reuses the publication style of t
 | Fig 3, centring gains | `python blog/fig3_dumbbell.py` reads `shared/results/*__logreg.json` | none |
 | Fig 4, texts per prompt | `python blog/fig4_plot.py` reads `fig4_texts_per_prompt.csv` | `python blog/fig4_sim.py` needs the same data and `cache/` embeddings |
 
+The UMAP figure of the embeddings before and after centring (`centring_embeddings.png`, part 1 step 7b) has no separate data step: `uv run --no-sync --with umap-learn python blog/centring_embeddings.py` needs `data/` and the `cache/` embeddings, and adds umap-learn for that run only. It still sets its own style rather than importing `style.py`. Its left panel's layout changes slightly between runs; the right panel and the neighbour percentages in both titles do not.
+
 The fastText row of fig 2 is hard-coded in `fig2_plot.py` from the part 2 notebook. Each script writes its PNG into `blog/`.
