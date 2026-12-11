@@ -3,8 +3,8 @@
 Accuracy of the best part-1 system (Qwen3-0.6B-Base layer 14, mean-pooled, logistic regression) when each test
 prompt has only m texts, for two ways of finding the texts to centre with:
 
-- blue, true prompt ids: each text is centred with the mean of its prompt's m texts;
-- orange, clustered prompts: the prompt ids are hidden. The test pool (m texts for each of the fold's prompts) is
+- purple, true prompt ids: each text is centred with the mean of its prompt's m texts;
+- light blue, clustered prompts: the prompt ids are hidden. The test pool (m texts for each of the fold's prompts) is
   clustered on Qwen3-Embedding vectors (shared/prompt_groups.py: average linkage, cosine distance, threshold tuned
   on the training fold), and each text is centred with the mean of its cluster.
 
@@ -17,7 +17,7 @@ once per draw. 3 draws; mean over the folds. Band: fold range for 5 folds, 10th-
 of one text is centred to the zero vector (no fallback), as in the original figure.
 
 Run from the repo root:
-    python blog_plots/centring_group_size.py [--repeats 10] [--notebook-cache [DIR]] [--plot-only]
+    python blog/centring_group_size.py [--repeats 10] [--notebook-cache [DIR]] [--plot-only]
 Embeddings: by default part 3's (part3/data/emb/train.npy, computed on CPU) plus Qwen3-Embedding vectors computed
 here on the first run (about 15-20 min, cached in cache/blog_plots/). These differ slightly from the notebook's
 (other hardware and batching; bfloat16), so the 18-text points land about 0.1-0.2 pp off its CV scores.
@@ -54,8 +54,6 @@ M_VALUES = [1, 2, 3, 4, 6, 9, 12, 18]
 DRAWS = 3
 TOPIC_CACHE = ROOT / "cache" / "blog_plots" / "qwen3-emb_train.npy"
 NOTEBOOK_CACHE = ["Qwen--Qwen3-0.6B-Base_L14_mean", "Qwen3-Embedding-0.6B_native"]  # style, topic
-
-BLUE, ORANGE, GREY, INK, INK2 = "#2a78d6", "#e8833a", "#8c8c8c", "#111111", "#555555"
 
 
 def style_embedding(D):
@@ -183,7 +181,7 @@ def run(repeats, notebook_cache=None):
 
 
 def check_against_notebook(s, repeats):
-    """With all 18 texts, blue is exactly the notebook's prompt-centred CV, and raw its uncentred CV: compare on
+    """With all 18 texts, the true-id line is exactly the notebook's prompt-centred CV, and raw its uncentred CV: compare on
     the same repeats."""
     for how, name in (("true prompt ids", "qwen3-base-L14-mean-promptcentred__logreg"),
                       ("raw", "qwen3-base-L14-mean__logreg")):
@@ -212,75 +210,73 @@ def out_path(repeats, suffix, notebook=False):
 
 
 def plot(s, repeats, notebook=False):
-    fig, ax = plt.subplots(figsize=(10, 5.6), dpi=200)
-    fig.subplots_adjust(left=0.08, right=0.97, top=0.84, bottom=0.25)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    ax.spines[["left", "bottom"]].set_color("#bbbbbb")
-    ax.tick_params(colors=INK2, labelsize=11)
+    """In the shared blog style (blog/style.py), laid out like fig4_plot.py: the accent purple for the true prompt
+    ids, a light blue for the clustered prompts."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from style import ACCENT, DASH, INK_MUTED, RAW, RULE, finish
 
-    ax.axvspan(0.6, 2.4, color="#efe9d8", zorder=0)
-    ax.text(0.68, 0.59, "Hidden Kaggle test?\nForum reports 1–2 texts\nper prompt (unconfirmed)", fontsize=10.5,
-            color=INK2, va="top", linespacing=1.4)
+    # the lightest sky blue 15+ ΔE from both the accent and the raw grey (dataviz palette validator); its labels use
+    # a darker blue, since the line colour is below 4.5:1 contrast for text
+    cluster, cluster_text = "#2f95dc", "#2070b4"
+    lines = (("true prompt ids", ACCENT, ACCENT), ("clustered prompts", cluster, cluster_text))
+    ids, clu = s.loc["true prompt ids"], s.loc["clustered prompts"]
+    raw = s.loc["raw"].iloc[0]
 
-    raw = s.loc["raw"]
-    ax.axhspan(raw["lo"].iloc[0], raw["hi"].iloc[0], color="#e6e6e6", alpha=0.8, zorder=0.5)
-    ax.axhline(raw["mean"].iloc[0], color=GREY, ls=(0, (5, 3)), lw=2, zorder=1)
-    ax.text(18.3, raw["mean"].iloc[0] - 0.006, f"raw embedding, no centring: {raw['mean'].iloc[0]:.1%}",
-            ha="right", va="top", fontsize=11, color=INK2)
-    ax.axhline(1 / 18, color="#aaaaaa", ls=":", lw=1, zorder=1)
-    ax.text(18.3, 1 / 18 + 0.006, "chance", ha="right", va="bottom", fontsize=10, color=INK2)
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    ax.fill_between([0.6, 18.4], raw["lo"], raw["hi"], color=RAW, alpha=0.2, lw=0)
+    ax.axhline(raw["mean"], color=RAW, lw=1.6, ls=DASH)
+    ax.text(18.3, raw["mean"] - 0.022, f"raw embedding, no centring: {raw['mean']:.1%}", ha="right", fontsize=9,
+            color=INK_MUTED)
+    ax.axhline(1 / 18, color=RULE, lw=0.8, ls=DASH, zorder=0)
+    ax.text(18.3, 1 / 18 + 0.008, "chance", ha="right", fontsize=8, color=INK_MUTED)
 
-    lines = (("true prompt ids", BLUE), ("clustered prompts", ORANGE))
-    blue = s.loc["true prompt ids"]
     # one band only: the two fold ranges almost coincide, and overlapping bands mix into a muddy colour
-    ax.fill_between(blue.index, blue["lo"], blue["hi"], color=BLUE, alpha=0.15, lw=0, zorder=2)
-    for how, color in lines:
-        ax.plot(s.loc[how].index, s.loc[how]["mean"], "-o", color=color, lw=2.5, ms=8, zorder=3)
-    # value labels at the key points, blue stacked above orange: (m, x offset, y offset of the blue label, align)
-    for m, dx, dy, ha in ((1, 8, 6, "left"), (2, 10, -14, "left"), (3, -6, 22, "right"), (18, -6, -16, "right")):
-        for i, (how, color) in enumerate(lines):
-            ax.annotate(f"{s.loc[how].loc[m, 'mean']:.1%}", (m, blue.loc[m, "mean"]), xytext=(dx, dy - 14 * i),
-                        textcoords="offset points", ha=ha, va="center", fontsize=11, color=color, fontweight="bold")
-    ax.text(10.5, blue.loc[9:12, "mean"].max() + 0.035, "true prompt ids", color=BLUE, fontsize=12.5,
-            fontweight="bold", ha="center")
-    ax.text(10.5, s.loc["clustered prompts"].loc[9:12, "mean"].min() - 0.035, "clustered prompts", color=ORANGE,
-            fontsize=12.5, fontweight="bold", ha="center", va="top")
-    gap = (blue["mean"] - s.loc["clustered prompts"]["mean"]).loc[2:].max()
-    fig.text(0.02, 0.885, f"Clustering the prompts instead of reading their ids costs at most {gap * 100:.1f} "
-             "points of balanced accuracy", fontsize=12, color=INK2)
+    ax.fill_between(ids.index, ids["lo"], ids["hi"], color=ACCENT, alpha=0.15, lw=0)
+    # both lines use the dots of fig4_plot.py (filled, white outline); clustered first, so the accent sits on top
+    dots = dict(ms=6.5, markeredgecolor="white", markeredgewidth=1.2)
+    ax.plot(clu.index, clu["mean"], "-o", color=cluster, lw=1.6, **dots)
+    ax.plot(ids.index, ids["mean"], "-o", color=ACCENT, lw=2, **dots)
 
-    ax.set_xlim(0.6, 18.5)
-    ax.set_ylim(0, 0.6)
+    # value labels at the key points, true ids stacked above clustered: (m, x offset, y offset of the top label, align)
+    for m, dx, dy, ha in ((1, 8, 5, "left"), (2, 9, -12, "left"), (3, -7, 20, "right"), (18, -6, -15, "right")):
+        for i, (how, _, text_color) in enumerate(lines):
+            ax.annotate(f"{s.loc[how].loc[m, 'mean']:.1%}", (m, ids.loc[m, "mean"]), xytext=(dx, dy - 11 * i),
+                        textcoords="offset points", ha=ha, va="center", fontsize=8.5, color=text_color,
+                        weight="bold")
+    ax.text(10.5, ids.loc[9:12, "mean"].max() + 0.03, "true prompt ids", color=ACCENT, fontsize=9.5, weight="bold",
+            ha="center")
+    ax.text(10.5, clu.loc[9:12, "mean"].min() - 0.03, "clustered prompts", color=cluster_text, fontsize=9.5,
+            weight="bold", ha="center", va="top")
+
     ax.set_xticks(M_VALUES)
-    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
-    ax.set_xlabel("Texts per prompt available at test time (the text itself + its same-prompt mates)", fontsize=12,
-                  color=INK2)
-    ax.set_ylabel("Balanced accuracy", fontsize=12, color=INK2)
-    fig.suptitle(TITLE, x=0.02, ha="left", fontsize=17, fontweight="bold", color=INK)
-    fig.text(0.02, 0.02, caption(repeats), fontsize=9.5, color=INK2, va="bottom", linespacing=1.45)
-    fig.savefig(out_path(repeats, ".png", notebook))
-    print("wrote", out_path(repeats, ".png", notebook).relative_to(ROOT))
+    ax.set_xlim(0.6, 18.4)
+    ax.set_ylim(0, 0.56)
+    ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    ax.set_xlabel("Texts per prompt available at test time (the text itself + its same-prompt mates)")
+    ax.set_ylabel("Balanced accuracy")
+
+    gap = (ids["mean"] - clu["mean"]).loc[2:].max()
+    path = out_path(repeats, ".png", notebook)
+    finish(fig, ax, path, base=12, title=TITLE, caption=caption(repeats),
+           subtitle=f"Clustering the prompts instead of reading their ids costs at most {gap * 100:.1f} points "
+                    "of balanced accuracy")
+    print("wrote", path.relative_to(ROOT))
 
 
 TITLE = "Centring only pays off with at least 3 texts per prompt"
 
 
 def caption(repeats):
-    import textwrap
-
+    """Same length and shape as the other blog captions (fig4_plot.py's in particular)."""
     if repeats == 1:
-        folds = "mean over the 5 prompt-grouped folds of CV repeat 0; the band shows blue's fold range"
+        folds = "Mean over the 5 prompt-grouped folds of CV repeat 0; the band shows the fold range."
     else:
-        folds = (f"mean over {repeats * H.N_SPLITS} prompt-grouped folds ({repeats} CV repeats); the band shows the "
-                 "middle 80% of blue's folds")
-    text = (
-        "Qwen3-0.6B-Base layer 14, logistic regression trained on fully centred folds. Each test prompt keeps m "
-        "texts; each text is centred with the mean of its prompt's m texts (blue) or of its cluster (orange: "
-        "average-linkage clustering of Qwen3-Embedding vectors, threshold tuned on the training fold). 3 draws; "
-        f"{folds} (orange's is about the same). With 1 text, centring leaves a zero vector."
+        folds = f"Mean over {repeats * H.N_SPLITS} prompt-grouped folds; the band shows the middle 80% of folds."
+    return (
+        "Figure 6. Texts per prompt: Qwen3-0.6B-Base layer 14, logistic regression trained on fully centred folds; "
+        "the m texts per test prompt are drawn at random 3 times. Clustered prompts: average-linkage clusters of "
+        f"Qwen3-Embedding vectors. {folds}"
     )
-    return textwrap.fill(text, 140)
 
 
 if __name__ == "__main__":
