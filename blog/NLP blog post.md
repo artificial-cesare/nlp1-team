@@ -30,7 +30,9 @@ Learned embeddings beat the hand-crafted features baseline, but we were still no
 
 Many tricks for removing topic exist in the literature, such as masking topic words \[16\] or training style embeddings that ignore content \[17\]. But each adds its own assumptions about where the topic lives and if it failed we couldn't tell whether our intuition was wrong or we just made the wrong assumptions. Our dataset offered something simpler. Every prompt is answered by all 18 models, so the average of their 18 embeddings is a decent estimate of "this prompt's topic". We subtract it from each answer:
 
-${\tilde{x}}_{i}={x}_{i}-\frac{1}{|{P}_{i}|}\sum\limits_{j\in {P}_{i}}^{}{x}_{j}$
+$$
+\tilde{x}_i = x_i - \frac{1}{|P_i|} \sum_{j \in P_i} x_j
+$$
 
 where ${P}_{i}$ is the set of answers to the same prompt as text $i$. This removes the topic, and anything else all 18 models share. What is left is how this author differs from the others on the same prompt. Centring uses prompt IDs only, never author labels, so no label information leaks into the test folds. Figure 4 shows the result in a UMAP projection \[18\]: before centring, texts cluster by prompt; after, by model family.
 
@@ -48,15 +50,15 @@ One solution to this problem is prompt recovery by clustering. The idea is simpl
 
 The groups returned were almost perfect. Each of our 50 cross-validation folds contains 24 prompts and the clustering identified 26.5 groups on average. Across all folds, only 5% were split over two or more groups, but only 4 groups were merged. Using our recovered clusters instead of the true IDs gives a balanced accuracy of 48.3% (47.6% on the 30 unseen test prompts). So recovering the prompts costs nearly nothing, meaning that almost all of the 14.5-point gain achieved through centering survives without the prompt IDs.
 
-![Figure 6. Texts per prompt](figures/fig6_texts_per_prompt.png)
-
 What if we don’t have 18 texts to obtain an average, prompt-specific embedding (see Fig. 6)? With a single text per prompt, the text becomes its own mean, so centering results in a zero vector. The classifier then obviously performs no better than at random. Using two responses to get the prompt's average vector results in a score 4 points below the 34.2% achieved without centering. Three texts is the break-even point, which is already enough to beat no centering by 3.0 points in 45 out of 50 folds. With four texts it wins in 49 out of 50 folds, and from six onwards in every single fold.
 
-With fewer texts per prompt, it is clear that there is less evidence to suggest that the texts belong together. This could lead to the assumption that unsupervised clustering becomes more difficult. However, recovering the prompts by clustering incurs a cost of only 0.3–0.8 points at every group size from two texts up. Therefore, the limiting factor is not knowing the prompt IDs, which clustering can recover almost for free. The limiting factor is how many texts you have per prompt. With three or more, centering pays off with or without IDs. With one or two, it hurts either way.
+![Figure 6. Texts per prompt](figures/fig6_texts_per_prompt.png)
+
+With fewer texts per prompt, it is clear that there is less evidence to suggest that the texts belong together. This could lead to the assumption that unsupervised clustering becomes more difficult. However, recovering the prompts by clustering incurs a cost of only 0.3–0.8 points at every group size from two texts up (see Fig. 6). Therefore, the limiting factor is not knowing the prompt IDs, which clustering can recover almost for free. The limiting factor is how many texts you have per prompt. With three or more, centering pays off with or without IDs. With one or two, it hurts either way.
 
 6. **\*One question remains though \- which LLM wrote this Blog post?**
 
-Well, we used our best model to identify the author of this blog post, and the result was completely unexpected. It was 100% human-written. No AI slop? An attentive reader would have noticed that 'human' was not among the 18 authors our classifier was trained on, so we must admit that this run was a bit unfair. You might still be interested in what our best model predicted: 70.5% claude-opus-5, 22.4% glm-5.3-flash, 2.6% glm-5.3, 1.5% claude-opus-4-8 and 1.1% gemini-3.1-pro-preview. This is a classification with no statistical meaning, since the true class was not given as an option. However, it does pose an open question: will all our writing styles become 'clauded', 'slopped' or whatever you may call it, if the text we consume is dominated by the output of a few language models? 
+As a final test, we ran our best classifier on this blog post. There is one catch: we actually wrote it ourselves, and "human" is not one of the 18 authors the model knows. It always has to select one of the 18 LLMs. Nevertheless, here is who it thinks wrote this post: 70.5% claude-opus-5, 22.4% glm-5.3-flash, 2.6% glm-5.3, 1.5% claude-opus-4-8 and 1.1% gemini-3.1-pro-preview. Take these numbers with a grain of salt: with no "human" option, the model had to give the full 100% to some LLM. However, it does pose an open question: will all our writing styles become 'clauded', 'slopped' or whatever you may call it, if the text we consume is dominated by the output of a few language models? 
 
 \*\*Balanced accuracy is the mean recall over classes; chance is 5.6% with 18 classes. To compare two systems we use the Bayesian correlated t-test \[15\], which corrects for the overlap between cross-validation training sets. We run it on 5-fold cross-validation repeated 10 times (50 folds), with a region of practical equivalence (ROPE) of ±1 percentage point.
 
@@ -99,6 +101,4 @@ Well, we used our best model to identify the author of this blog post, and the r
 \[18\] McInnes, L., Healy, J., & Melville, J. (2018). UMAP: Uniform manifold approximation and projection for dimension reduction. arXiv. [https\://arxiv.org/abs/1802.03426](https://arxiv.org/abs/1802.03426)
 
 8. **AI Use:**  
-- Kazik: Plotting, code completion, paraphrasing.   
-- Liam:   
-- Cesare: Plotting, GPU scripts optimisation, coding, references formatting
+We used Claude, through Claude Code, as an assistant for four tasks: creating figures, optimising the scripts we ran on GPUs, support with writing code, and formatting references. All analyses, experimental design, results and conclusions are our own.
